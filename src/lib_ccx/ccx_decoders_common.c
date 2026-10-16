@@ -40,15 +40,68 @@ LLONG get_visible_end(struct ccx_common_timing_ctx *ctx, int current_field)
 	return fts;
 }
 
+// Time without valid data after which a decoder disables the display and erases memory: 45 frames
+// of 1001/30 ms (CEA-608-E C.21)
+#define CCX_608_DATA_LOSS_MS 1501
+
+/* Note which fields have valid data, that is a pair with both bytes of odd parity. This has to be done on the
+ * data as received: validate_cc_data_pair() replaces a first byte that fails parity with 0x7F, which passes. */
+static void find_608_valid_data(struct lib_cc_decode *dec_ctx, const unsigned char *cc_data, int cc_count, int valid[2])
+{
+	valid[0] = valid[1] = 0;
+	for (int j = 0; j < cc_count * 3; j = j + 3)
+	{
+		unsigned char cc_type = cc_data[j] & 3;
+		if (cc_type > 1)
+			continue;
+		if ((cc_data[j] & 4) && cc608_parity_table[cc_data[j + 1]] && cc608_parity_table[cc_data[j + 2]])
+			valid[cc_type] = 1;
+		else if (dec_ctx->fix_padding && !(cc_data[j] & 4) && cc_data[j + 1] == 0 && cc_data[j + 2] == 0)
+			valid[cc_type] = 1; // Padding of the kind do_cb() fixes
+	}
+}
+
+/* Erase the captions of a field when no valid data (data with both bytes of odd parity) has been
+ * received in it for 45 frames (CEA-608-E C.21). The time is used instead of a count of cc_data
+ * blocks, because a video frame is not always a line 21 frame (59.94 Hz video carries 30 pairs per
+ * second). */
+static void check_608_data_loss(struct lib_cc_decode *dec_ctx, const int valid[2], struct cc_subtitle *sub)
+{
+	ccx_decoder_608_context *contexts[2] = {dec_ctx->context_cc608_field_1, dec_ctx->context_cc608_field_2};
+
+	for (int field = 0; field < 2; field++)
+	{
+		ccx_decoder_608_context *context = contexts[field];
+		if (!context)
+			continue;
+		LLONG now = get_fts(dec_ctx->timing, field + 1);
+		if (valid[field] || now < context->last_valid_data_ms)
+		{
+			context->last_valid_data_ms = now;
+			context->data_loss_erased = 0;
+		}
+		else if (context->last_valid_data_ms >= 0 && !context->data_loss_erased &&
+			 now - context->last_valid_data_ms >= CCX_608_DATA_LOSS_MS &&
+			 (!context->buffer1.empty || !context->buffer2.empty) && !sub->got_output)
+		{
+			context->data_loss_erased = 1;
+			erase_both_memories(context, sub);
+		}
+	}
+}
+
 int process_cc_data(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned char *cc_data, int cc_count, struct cc_subtitle *sub)
 {
 	int ret = -1;
+	int valid_608[2];
 
 	if (dec_ctx->write_format == CCX_OF_MCC)
 	{
 		mcc_encode_cc_data(enc_ctx, dec_ctx, cc_data, cc_count);
 		return 0;
 	}
+
+	find_608_valid_data(dec_ctx, cc_data, cc_count, valid_608);
 
 	ret = ccxr_process_cc_data(dec_ctx, cc_data, cc_count);
 
@@ -60,6 +113,7 @@ int process_cc_data(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, 
 		if (ret == 1) // 1 means success here
 			ret = 0;
 	}
+	check_608_data_loss(dec_ctx, valid_608, sub);
 	return ret;
 }
 int validate_cc_data_pair(unsigned char *cc_data_pair)
