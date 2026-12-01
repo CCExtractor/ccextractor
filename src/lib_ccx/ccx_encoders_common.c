@@ -621,6 +621,12 @@ static int init_output_ctx(struct encoder_ctx *ctx, struct encoder_cfg *cfg)
 	if (!ctx->out)
 		return -1;
 	memset(ctx->out, 0, sizeof(struct ccx_s_write) * nb_lang);
+	// No file is opened when only CEA-708 services are extracted (-svc
+	// without -1/-2/-12). Mark that with -1, not 0, which is stdin.
+	for (int i = 0; i < nb_lang; i++)
+	{
+		ctx->out[i].fh = -1;
+	}
 	ctx->nb_out = nb_lang;
 	ctx->keep_output_closed = cfg->keep_output_closed;
 	ctx->force_flush = cfg->force_flush;
@@ -768,6 +774,10 @@ void dinit_encoder(struct encoder_ctx **arg, LLONG current_fts)
 		return;
 	for (i = 0; i < ctx->nb_out; i++)
 	{
+		if (ctx->out[i].fh == -1)
+		{
+			continue; // No file was opened, so there is nothing to finish
+		}
 		if (ctx->end_credits_text != NULL)
 			try_to_add_end_credits(ctx, ctx->out + i, current_fts);
 		write_subtitle_file_footer(ctx, ctx->out + i);
@@ -914,7 +924,15 @@ struct encoder_ctx *init_encoder(struct encoder_cfg *opt)
 	}
 
 	for (i = 0; i < ctx->nb_out; i++)
+	{
+		// Skip outputs with no file, except -sendto, which sends the
+		// RCWT header over the network.
+		if (ctx->out[i].fh == -1 && !ctx->send_to_srv)
+		{
+			continue;
+		}
 		write_subtitle_file_header(ctx, ctx->out + i);
+	}
 
 	ctx->dtvcc_extract = opt->dtvcc_extract;
 
