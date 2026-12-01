@@ -114,12 +114,25 @@ int get_programme_number(struct ccx_demuxer *ctx, int pid)
 struct cap_info *get_sib_stream_by_type(struct cap_info *program, enum ccx_code_type type)
 {
 	struct cap_info *iter;
+	struct cap_info *fallback = NULL;
+
 	list_for_each_entry(iter, &program->sib_head, sib_stream, struct cap_info)
 	{
 		if (iter->codec == type)
+		{
+			if (type == CCX_CODEC_ATSC_CC &&
+			    iter->stream != CCX_STREAM_TYPE_VIDEO_MPEG2 &&
+			    iter->stream != CCX_STREAM_TYPE_VIDEO_H264 &&
+			    iter->stream != CCX_STREAM_TYPE_VIDEO_HEVC)
+			{
+				if (!fallback)
+					fallback = iter;
+				continue;
+			}
 			return iter;
+		}
 	}
-	return NULL;
+	return fallback;
 }
 struct cap_info *get_best_sib_stream(struct cap_info *program)
 {
@@ -190,12 +203,31 @@ int get_best_stream(struct ccx_demuxer *ctx)
 			return iter->pid;
 	}
 
+	struct cap_info *fallback = NULL;
+	int has_pending_video = 0;
 	list_for_each_entry(iter, &ctx->cinfo_tree.all_stream, all_stream, struct cap_info)
 	{
 		// If saw_pesstart is 0 then stream doesn't have payload. Helps against empty streams
-		if (iter->codec == CCX_CODEC_ATSC_CC && iter->saw_pesstart)
-			return iter->pid;
+		if (iter->codec == CCX_CODEC_ATSC_CC)
+		{
+			int is_video = (iter->stream == CCX_STREAM_TYPE_VIDEO_MPEG2 ||
+					iter->stream == CCX_STREAM_TYPE_VIDEO_H264 ||
+					iter->stream == CCX_STREAM_TYPE_VIDEO_HEVC);
+			if (iter->saw_pesstart)
+			{
+				if (is_video)
+					return iter->pid;
+				if (!fallback)
+					fallback = iter;
+			}
+			else if (is_video)
+			{
+				has_pending_video = 1;
+			}
+		}
 	}
+	if (fallback && (!has_pending_video || fallback->capbuflen > 65536))
+		return fallback->pid;
 
 	return -1;
 }
