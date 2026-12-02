@@ -676,6 +676,15 @@ int parse_PAT(struct ccx_demuxer *ctx)
 	last_section_number = payload_start[7];
 
 	unsigned section_length = (((payload_start[1] & 0x0F) << 8) | payload_start[2]);
+
+	// section_length comes straight from the stream. A PAT section needs at
+	// least 9 bytes after the section_length field (5 fixed bytes plus the
+	// 4-byte CRC) before any program entries, so reject smaller values here:
+	// the unsigned subtraction below would otherwise underflow and wrap the
+	// length check.
+	if (section_length < 9)
+		return 0;
+
 	payload_length = ctx->PID_buffers[0]->buffer_length - 8;
 	unsigned programm_data = section_length - 5 - 4; // prev. bytes and CRC
 
