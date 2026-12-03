@@ -41,7 +41,7 @@ extern "C" {
 }
 
 #[cfg(test)]
-unsafe extern "C" fn dbg_print(_mask: LLONG, _fmt: *const c_char, ...) {}
+unsafe extern "C" fn dbg_print(_mask: LLONG, _fmt: *const c_char, _: ...) {}
 
 #[cfg(test)]
 unsafe extern "C" fn process_cc_data(
@@ -73,19 +73,22 @@ fn slot_len(ctx: &lib_cc_decode) -> usize {
 /// Clear every buffered caption block and forget the buffered flag.
 ///
 /// Mirrors `init_hdcc()`.
+///
+/// # Safety
+///
+/// `ctx` must be a valid, non-null `*mut lib_cc_decode`.
 pub unsafe fn init_hdcc(ctx: *mut lib_cc_decode) {
     if ctx.is_null() {
         return;
     }
     let ctx = &mut *ctx;
-    let n = sortbuf(ctx);
-    for j in 0..n {
-        ctx.cc_data_count[j] = 0;
-        ctx.cc_fts[j] = 0;
+    for (count, fts) in ctx.cc_data_count.iter_mut().zip(ctx.cc_fts.iter_mut()) {
+        *count = 0;
+        *fts = 0;
     }
     let len = slot_len(ctx);
-    for j in 0..n {
-        for byte in ctx.cc_data_pkts[j][..len].iter_mut() {
+    for slot in ctx.cc_data_pkts.iter_mut() {
+        for byte in slot[..len].iter_mut() {
             *byte = 0;
         }
     }
@@ -95,6 +98,10 @@ pub unsafe fn init_hdcc(ctx: *mut lib_cc_decode) {
 /// Set a new anchor frame that the following B-Frames refer to.
 ///
 /// Mirrors `anchor_hdcc()`.
+///
+/// # Safety
+///
+/// `ctx` must be a valid, non-null `*mut lib_cc_decode`.
 pub unsafe fn anchor_hdcc(ctx: *mut lib_cc_decode, seq: c_int) {
     if ctx.is_null() {
         return;
@@ -105,13 +112,18 @@ pub unsafe fn anchor_hdcc(ctx: *mut lib_cc_decode, seq: c_int) {
 /// Buffer caption blocks for later sorting/flushing.
 ///
 /// Mirrors `store_hdcc()`.
+///
+/// # Safety
+///
+/// `dec_ctx` must be a valid, non-null `*mut lib_cc_decode`, and `cc_data` must
+/// either be null or point to at least `cc_count * 3 + 1` readable bytes.
 pub unsafe fn store_hdcc(
     enc_ctx: *mut encoder_ctx,
     dec_ctx: *mut lib_cc_decode,
     cc_data: *mut c_uchar,
     cc_count: c_int,
     sequence_number: c_int,
-    current_fts_now: LLONG,
+    mut current_fts_now: LLONG,
     sub: *mut cc_subtitle,
 ) {
     if dec_ctx.is_null() {
@@ -143,7 +155,6 @@ pub unsafe fn store_hdcc(
 
     // In GOP mode the fts is set only once for the whole GOP. Recreate
     // the right time according to the sequence number.
-    let mut current_fts_now = current_fts_now;
     if *std::ptr::addr_of!(crate::ccx_options.use_gop_as_pts) == 1 {
         current_fts_now += (sequence_number as f64 * 1000.0 / crate::current_fps) as LLONG;
     }
@@ -153,7 +164,9 @@ pub unsafe fn store_hdcc(
             let slot = seq_index as usize;
             if (*dec_ctx).cc_data_count[slot] > 0 {
                 // Flush buffered cc blocks before storing new ones if fts has changed
-                if (*dec_ctx).has_ccdata_buffered && (*dec_ctx).cc_fts[slot] != current_fts_now {
+                if (*dec_ctx).has_ccdata_buffered != 0
+                    && (*dec_ctx).cc_fts[slot] != current_fts_now
+                {
                     process_hdcc(enc_ctx, dec_ctx, sub);
                 }
             }
@@ -174,6 +187,11 @@ pub unsafe fn store_hdcc(
 /// Sort/flush the caption block buffer.
 ///
 /// Mirrors `process_hdcc()`.
+///
+/// # Safety
+///
+/// `dec_ctx` must be a valid, non-null `*mut lib_cc_decode` with a non-null
+/// `timing` pointer.
 pub unsafe fn process_hdcc(
     enc_ctx: *mut encoder_ctx,
     dec_ctx: *mut lib_cc_decode,
@@ -218,7 +236,10 @@ pub unsafe fn process_hdcc(
         // updated, like it used do happen for elementary streams.
         // Since use_gop_as_pts this is not needed anymore, but left
         // here for posterity.
-        if reset_cb < 0 && (*dec_ctx).cc_fts[seq] != 0 && seq < n - 1 && (*dec_ctx).cc_fts[seq + 1] != 0
+        if reset_cb < 0
+            && (*dec_ctx).cc_fts[seq] != 0
+            && seq < n - 1
+            && (*dec_ctx).cc_fts[seq + 1] != 0
         {
             if (*dec_ctx).cc_fts[seq] != (*dec_ctx).cc_fts[seq + 1] {
                 reset_cb = 1;
@@ -385,9 +406,9 @@ mod tests {
 
         assert_eq!(ctx.has_ccdata_buffered, 0);
         for j in 0..ctx.cc_data_count.len() {
-            assert_eq!(ctx.cc_data_count[j], 0, "count[{}]", j);
-            assert_eq!(ctx.cc_fts[j], 0, "fts[{}]", j);
-            assert!(ctx.cc_data_pkts[j].iter().all(|&b| b == 0), "pkt[{}]", j);
+            assert_eq!(ctx.cc_data_count[j], 0, "count[{j}]");
+            assert_eq!(ctx.cc_fts[j], 0, "fts[{j}]");
+            assert!(ctx.cc_data_pkts[j].iter().all(|&b| b == 0), "pkt[{j}]");
         }
     }
 
@@ -635,7 +656,7 @@ mod tests {
 
         let flushes = take_flushes();
         let order: Vec<u8> = flushes.iter().map(|b| b[0]).collect();
-        assert_eq!(order, vec![0x01, 0x02, 0x03]);
+        assert_eq!(order, [0x01, 0x02, 0x03]);
     }
 
     #[test]
