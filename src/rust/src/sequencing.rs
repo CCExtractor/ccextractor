@@ -164,20 +164,20 @@ pub unsafe fn store_hdcc(
             let slot = seq_index as usize;
             if (*dec_ctx).cc_data_count[slot] > 0 {
                 // Flush buffered cc blocks before storing new ones if fts has changed
-                if (*dec_ctx).has_ccdata_buffered != 0
-                    && (*dec_ctx).cc_fts[slot] != current_fts_now
+                if (*dec_ctx).has_ccdata_buffered != 0 && (*dec_ctx).cc_fts[slot] != current_fts_now
                 {
                     process_hdcc(enc_ctx, dec_ctx, sub);
                 }
             }
             (*dec_ctx).cc_fts[slot] = current_fts_now; // CFS: Maybe do even if there's no data?
+
             // Overwrite, don't append: a picture can carry the same 608 data
             // twice, e.g. as SCTE-20 followed by GA94 user data. Appending
             // would duplicate every caption character.
             (*dec_ctx).cc_data_count[slot] = 0;
             // memcpy(dst, cc_data, cc_count * 3 + 1)
             let len = (cc_count as usize) * 3 + 1;
-            let dst = &mut (*dec_ctx).cc_data_pkts[slot][..len];
+            let dst = &mut (&mut (*dec_ctx).cc_data_pkts[slot])[..len];
             std::ptr::copy_nonoverlapping(cc_data, dst.as_mut_ptr(), len);
         }
         (*dec_ctx).cc_data_count[seq_index as usize] += cc_count;
@@ -408,7 +408,7 @@ mod tests {
         for j in 0..ctx.cc_data_count.len() {
             assert_eq!(ctx.cc_data_count[j], 0, "count[{j}]");
             assert_eq!(ctx.cc_fts[j], 0, "fts[{j}]");
-            assert!(ctx.cc_data_pkts[j].iter().all(|&b| b == 0), "pkt[{j}]");
+            assert!(ctx.cc_data_pkts[j].iter().all(|&b| b == 0), "pkt[{}]", j);
         }
     }
 
@@ -652,7 +652,13 @@ mod tests {
         };
         take_flushes();
 
-        unsafe { process_hdcc(std::ptr::null_mut(), &mut ctx as *mut _, std::ptr::null_mut()) };
+        unsafe {
+            process_hdcc(
+                std::ptr::null_mut(),
+                &mut ctx as *mut _,
+                std::ptr::null_mut(),
+            )
+        };
 
         let flushes = take_flushes();
         let order: Vec<u8> = flushes.iter().map(|b| b[0]).collect();
@@ -676,7 +682,11 @@ mod tests {
                 100,
                 std::ptr::null_mut(),
             );
-            process_hdcc(std::ptr::null_mut(), &mut ctx as *mut _, std::ptr::null_mut());
+            process_hdcc(
+                std::ptr::null_mut(),
+                &mut ctx as *mut _,
+                std::ptr::null_mut(),
+            );
         };
 
         assert_eq!(timing.fts_now, 4321);
@@ -702,7 +712,13 @@ mod tests {
         };
         take_flushes();
 
-        unsafe { process_hdcc(std::ptr::null_mut(), &mut ctx as *mut _, std::ptr::null_mut()) };
+        unsafe {
+            process_hdcc(
+                std::ptr::null_mut(),
+                &mut ctx as *mut _,
+                std::ptr::null_mut(),
+            )
+        };
 
         // Only the single occupied slot produced a flush.
         assert_eq!(take_flushes().len(), 1);
@@ -727,7 +743,13 @@ mod tests {
         };
         take_flushes();
 
-        unsafe { process_hdcc(std::ptr::null_mut(), &mut ctx as *mut _, std::ptr::null_mut()) };
+        unsafe {
+            process_hdcc(
+                std::ptr::null_mut(),
+                &mut ctx as *mut _,
+                std::ptr::null_mut(),
+            )
+        };
 
         assert!(take_flushes().is_empty());
         // The buffer is left untouched.
