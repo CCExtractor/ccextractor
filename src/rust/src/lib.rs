@@ -32,6 +32,7 @@ pub mod libccxr_exports;
 #[cfg(feature = "enable_mp4_ffmpeg")]
 pub mod mp4_ffmpeg_exports;
 pub mod parser;
+pub mod sequencing;
 pub mod track_lister;
 pub mod utils;
 
@@ -91,17 +92,6 @@ cfg_if! {
 
         unsafe extern "C" fn version(_location: *const c_char) {}
         unsafe extern "C" fn set_binary_mode() {}
-        fn process_hdcc(_enc_ctx: *mut encoder_ctx, _ctx: *mut lib_cc_decode, _sub: *mut cc_subtitle){}
-        fn store_hdcc(
-            _enc_ctx: *mut encoder_ctx,
-            _ctx: *mut lib_cc_decode,
-            _cc_data: *mut c_uchar,
-            _cc_count: c_int,
-            _sequence_number: c_int,
-            _current_fts_now: LLONG,
-            _sub: *mut cc_subtitle,
-        ){}
-        fn anchor_hdcc(_ctx: *mut lib_cc_decode, _seq: c_int){}
         fn do_cb(
             _ctx: *mut lib_cc_decode,
             _cc_block: *mut c_uchar,
@@ -163,17 +153,6 @@ extern "C" {
 
     fn version(location: *const c_char);
     fn set_binary_mode();
-    fn process_hdcc(enc_ctx: *mut encoder_ctx, ctx: *mut lib_cc_decode, sub: *mut cc_subtitle);
-    fn store_hdcc(
-        enc_ctx: *mut encoder_ctx,
-        ctx: *mut lib_cc_decode,
-        cc_data: *mut c_uchar,
-        cc_count: c_int,
-        sequence_number: c_int,
-        current_fts_now: LLONG,
-        sub: *mut cc_subtitle,
-    );
-    fn anchor_hdcc(ctx: *mut lib_cc_decode, seq: c_int);
     fn do_cb(ctx: *mut lib_cc_decode, cc_block: *mut c_uchar, sub: *mut cc_subtitle) -> c_int;
     fn decode_vbi(
         dec_ctx: *mut lib_cc_decode,
@@ -933,6 +912,12 @@ mod test {
 
     #[test]
     fn test_do_cb() {
+        // `cb_708` is a process-wide static that other tests seed with 10 (see
+        // `set_test_cb_values`/`set_tmp_cb_values`). Set it explicitly so this
+        // test does not depend on test execution order.
+        unsafe {
+            cb_708 = 10;
+        }
         let mut dtvcc_ctx = crate::decoder::test::initialize_dtvcc_ctx();
         let mut dtvcc = Dtvcc::new(&mut dtvcc_ctx);
         let mut decoder_ctx = lib_cc_decode::default();
