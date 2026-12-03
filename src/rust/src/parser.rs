@@ -23,7 +23,7 @@ use time::OffsetDateTime;
 use crate::args::CCXCodec;
 use crate::args::{self, InFormat};
 
-use crate::{set_binary_mode, usercolor_rgb, FILEBUFFERSIZE, MPEG_CLOCK_FREQ};
+use crate::{set_binary_mode, usercolor_rgb, utc_refvalue, FILEBUFFERSIZE, MPEG_CLOCK_FREQ};
 
 cfg_if! {
     if #[cfg(windows)] {
@@ -52,6 +52,12 @@ fn set_usercolor_rgb(color: &str) {
 fn set_mpeg_clock_freq(freq: i32) {
     unsafe {
         MPEG_CLOCK_FREQ = freq as _;
+    }
+}
+
+fn set_utc_refvalue(t: u64) {
+    unsafe {
+        utc_refvalue = t;
     }
 }
 
@@ -1302,6 +1308,7 @@ impl OptionsExt for Options {
                 t = OffsetDateTime::now_utc().unix_timestamp() as u64;
             }
             *UTC_REFVALUE.write().unwrap() = t;
+            set_utc_refvalue(t);
             self.noautotimeref = true;
         }
 
@@ -2292,9 +2299,13 @@ pub mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_unixts_sets_utc_reference() {
+        unsafe { crate::utc_refvalue = u64::MAX };
+        *UTC_REFVALUE.write().unwrap() = u64::MAX;
         let (options, _) = parse_args(&["--unixts", "1234567890"]);
         assert_eq!(*UTC_REFVALUE.read().unwrap(), 1234567890);
+        assert_eq!(unsafe { crate::utc_refvalue }, 1234567890);
         assert!(options.noautotimeref);
     }
 

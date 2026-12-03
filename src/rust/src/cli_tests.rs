@@ -5,8 +5,11 @@
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 
+use lib_ccxr::teletext::UTC_REFVALUE;
+use serial_test::serial;
+
 use crate::bindings::*;
-use crate::{ccx_options, ccxr_parse_parameters, tlt_config};
+use crate::{ccx_options, ccxr_parse_parameters, tlt_config, utc_refvalue};
 
 /// `ccxr_parse_parameters` writes to global C state, so these tests must not run concurrently.
 static PARSE_LOCK: Mutex<()> = Mutex::new(());
@@ -33,6 +36,8 @@ fn parse_to_c(args: &[&str]) -> (i32, ccx_s_options, ccx_s_teletext_config) {
         // calls may still point to them.
         ccx_options = std::mem::zeroed();
         tlt_config = std::mem::zeroed();
+        utc_refvalue = u64::MAX;
+        *UTC_REFVALUE.write().unwrap() = u64::MAX;
         let code = ccxr_parse_parameters(argv.len() as _, argv.as_mut_ptr());
         (
             code,
@@ -211,6 +216,10 @@ fn cases() -> Vec<Case> {
                 && c_string(o.tcpport).as_deref() == Some("7311")
                 && o.demux_cfg.auto_stream == ccx_stream_mode_enum_CCX_SM_RCWT as _
         }),
+        case(
+            &[&["--unixts", "1700000000"], &["-unixts", "1700000000"]],
+            |o, _| o.noautotimeref == 1 && unsafe { utc_refvalue == 1_700_000_000 },
+        ),
     ]
 }
 
@@ -220,6 +229,7 @@ fn output_format_is(o: &ccx_s_options, format: ccx_output_format) -> bool {
 }
 
 #[test]
+#[serial]
 fn test_cases_reach_c() {
     for case in cases() {
         for spelling in case.spellings {
@@ -236,6 +246,7 @@ fn test_cases_reach_c() {
 }
 
 #[test]
+#[serial]
 fn test_each_parse_starts_fresh() {
     // copy_from_rust only copies enc_cfg while enc_cfg.output_filename is unset, so the second
     // parse would not reach C if it saw the output file name left by the first
@@ -246,9 +257,31 @@ fn test_each_parse_starts_fresh() {
 }
 
 #[test]
+#[serial]
 fn test_unknown_option_is_rejected() {
     let (code, _, _) = parse_to_c(&["input.ts", "--no-such-option"]);
     assert_ne!(code, 0);
+}
+
+#[test]
+#[serial]
+fn test_unixts_sets_c_utc_refvalue() {
+    let (code, options, _) = parse_to_c(&["input.ts"]);
+    assert_eq!(code, 0);
+    assert_eq!(unsafe { utc_refvalue }, u64::MAX);
+    assert_eq!(options.noautotimeref, 0);
+
+    let (code, options, _) = parse_to_c(&["input.ts", "-unixts", "0x6553f100"]);
+    assert_eq!(code, 0);
+    assert_eq!(unsafe { utc_refvalue }, 1_700_000_000);
+    assert_eq!(options.noautotimeref, 1);
+
+    let (code, options, _) = parse_to_c(&["input.ts", "--unixts", "0"]);
+    assert_eq!(code, 0);
+    let actual = unsafe { utc_refvalue };
+    assert_ne!(actual, 0);
+    assert_ne!(actual, u64::MAX);
+    assert_eq!(options.noautotimeref, 1);
 }
 
 /// Long names of the options that `args` sets, as clap sees them after the legacy spellings are
@@ -351,7 +384,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "kf",
     "profanity-file",
     "splitbysentence",
-    "unixts",
     "datets",
     "sects",
     "latrusmap",
