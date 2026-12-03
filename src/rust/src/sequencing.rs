@@ -137,7 +137,7 @@ pub unsafe fn store_hdcc(
 
     let mut seq_index = sequence_number - (*dec_ctx).anchor_seq_number + MAXBFRAMES;
 
-    if seq_index < 0 || seq_index > 2 * MAXBFRAMES {
+    if !(0..=2 * MAXBFRAMES).contains(&seq_index) {
         // Maybe missing an anchor frame - try to recover
         dbg_print(
             CCX_DMT_VERBOSE,

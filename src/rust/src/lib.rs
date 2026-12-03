@@ -912,6 +912,12 @@ mod test {
 
     #[test]
     fn test_do_cb() {
+        // `cb_708` is a process-wide static that other tests seed with 10 (see
+        // `set_test_cb_values`/`set_tmp_cb_values`). Set it explicitly so this
+        // test does not depend on test execution order.
+        unsafe {
+            cb_708 = 10;
+        }
         let mut dtvcc_ctx = crate::decoder::test::initialize_dtvcc_ctx();
         let mut dtvcc = Dtvcc::new(&mut dtvcc_ctx);
         let mut decoder_ctx = lib_cc_decode::default();
