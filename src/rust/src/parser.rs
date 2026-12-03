@@ -39,11 +39,10 @@ cfg_if! {
 }
 
 fn set_usercolor_rgb(color: &str) {
-    let mut rgb: [i32; 8] = [0; 8];
-    for (i, item) in color.chars().enumerate() {
-        rgb[i] = item as i32;
-    }
-    rgb[7] = 0;
+    let mut rgb: [std::os::raw::c_uchar; 8] = [0; 8];
+    let bytes = color.as_bytes();
+    let len = bytes.len().min(7);
+    rgb[..len].copy_from_slice(&bytes[..len]);
     unsafe {
         usercolor_rgb = rgb;
     }
@@ -958,7 +957,8 @@ impl OptionsExt for Options {
         }
 
         if let Some(ref defaultcolor) = args.defaultcolor {
-            if defaultcolor.len() != 7 || !defaultcolor.starts_with('#') {
+            if defaultcolor.len() != 7 || !defaultcolor.starts_with('#') || !defaultcolor.is_ascii()
+            {
                 fatal!(
                     cause = ExitCause::MalformedParameter;
                    "Invalid default color"

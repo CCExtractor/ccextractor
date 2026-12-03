@@ -71,7 +71,7 @@ cfg_if! {
         static mut cb_field1: c_int = 0;
         static mut cb_field2: c_int = 0;
         static mut current_fps: c_double = 30.0;
-        static mut usercolor_rgb: [c_int; 8] = [0; 8];
+        static mut usercolor_rgb: [c_uchar; 8] = [0; 8];
         static mut FILEBUFFERSIZE: c_int = 0;
         static mut MPEG_CLOCK_FREQ: c_int = 90000;
 
@@ -143,7 +143,7 @@ extern "C" {
     static mut cb_field1: c_int;
     static mut cb_field2: c_int;
     static mut current_fps: c_double;
-    static mut usercolor_rgb: [c_int; 8];
+    static mut usercolor_rgb: [c_uchar; 8];
     static mut FILEBUFFERSIZE: c_int;
     static mut terminate_asap: c_int;
     static mut net_activity_gui: c_ulong;
