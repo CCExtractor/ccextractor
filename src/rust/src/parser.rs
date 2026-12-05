@@ -4,7 +4,7 @@ use lib_ccxr::teletext::{TeletextConfig, TeletextPageNumber, UTC_REFVALUE};
 use lib_ccxr::time::units::{Timestamp, TimestampFormat};
 use lib_ccxr::util::encoders_helper::{add_builtin_capitalization, add_builtin_profane};
 use lib_ccxr::util::encoding::Encoding;
-use lib_ccxr::util::log::{DebugMessageFlag, DebugMessageMask, ExitCause, OutputTarget};
+use lib_ccxr::util::log::{DebugMessageFlag, ExitCause, OutputTarget};
 use num_integer::Integer;
 use std::cell::Cell;
 use std::convert::TryInto;
@@ -1013,8 +1013,7 @@ impl OptionsExt for Options {
         }
 
         if args.debugdvbsub {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::DVB, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::DVB);
         }
 
         if args.ignoreptsjumps {
@@ -1030,18 +1029,15 @@ impl OptionsExt for Options {
         }
 
         if args.debug {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::VERBOSE, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::VERBOSE);
         }
 
         if args.eia608 {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::DECODER_608, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::DECODER_608);
         }
 
         if args.deblev {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::LEVENSHTEIN, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::LEVENSHTEIN);
         }
 
         if args.no_levdist {
@@ -1056,18 +1052,15 @@ impl OptionsExt for Options {
         }
 
         if args.eia708 {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::DECODER_708, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::DECODER_708);
         }
 
         if args.goppts {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::TIME, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::TIME);
         }
 
         if args.vides {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::VIDEO_STREAM, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::VIDEO_STREAM);
             self.analyze_video_stream = true;
         }
 
@@ -1080,28 +1073,23 @@ impl OptionsExt for Options {
         }
         if args.xdsdebug {
             self.transcript_settings.xds = true;
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::DECODER_XDS, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::DECODER_XDS);
         }
 
         if args.parsedebug {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::PARSE, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::PARSE);
         }
 
         if args.parse_pat {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::PAT, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::PAT);
         }
 
         if args.parse_pmt {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::PMT, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::PMT);
         }
 
         if args.dumpdef {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::DUMP_DEF, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::DUMP_DEF);
         }
 
         if args.investigate_packets {
@@ -1109,13 +1097,11 @@ impl OptionsExt for Options {
         }
 
         if args.cbraw {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::CB_RAW, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::CB_RAW);
         }
 
         if args.tverbose {
-            self.debug_mask =
-                DebugMessageMask::new(DebugMessageFlag::TELETEXT, DebugMessageFlag::VERBOSE);
+            self.debug_mask.enable_flag(DebugMessageFlag::TELETEXT);
             tlt_config.verbose = true;
         }
 
@@ -2658,69 +2644,102 @@ pub mod tests {
     #[test]
     fn test_debug_enables_verbose_debug() {
         let (options, _) = parse_args(&["--debug"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::VERBOSE);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::VERBOSE
+        );
     }
 
     #[test]
     fn test_608_enables_decoder_608_debug() {
         let (options, _) = parse_args(&["--608"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::DECODER_608);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::DECODER_608
+        );
     }
 
     #[test]
     fn test_708_enables_decoder_708_debug() {
         let (options, _) = parse_args(&["--708"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::DECODER_708);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::DECODER_708
+        );
     }
 
     #[test]
     fn test_goppts_enables_time_debug() {
         let (options, _) = parse_args(&["--goppts"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::TIME);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::TIME
+        );
     }
 
     #[test]
     fn test_xdsdebug_enables_xds_debug() {
         let (options, _) = parse_args(&["--xdsdebug"]);
         assert!(options.transcript_settings.xds);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::DECODER_XDS);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::DECODER_XDS
+        );
     }
 
     #[test]
     fn test_vides_enables_video_stream_debug() {
         let (options, _) = parse_args(&["--vides"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::VIDEO_STREAM);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::VIDEO_STREAM
+        );
         assert!(options.analyze_video_stream);
     }
 
     #[test]
     fn test_cbraw_enables_raw_cc_debug() {
         let (options, _) = parse_args(&["--cbraw"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::CB_RAW);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::CB_RAW
+        );
     }
 
     #[test]
     fn test_parsedebug_enables_parse_debug() {
         let (options, _) = parse_args(&["--parsedebug"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::PARSE);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::PARSE
+        );
     }
 
     #[test]
     fn test_parse_pat_enables_pat_debug() {
         let (options, _) = parse_args(&["--parsePAT"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::PAT);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::PAT
+        );
     }
 
     #[test]
     fn test_parse_pmt_enables_pmt_debug() {
         let (options, _) = parse_args(&["--parsePMT"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::PMT);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::PMT
+        );
     }
 
     #[test]
     fn test_dumpdef_enables_dump_def_debug() {
         let (options, _) = parse_args(&["--dumpdef"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::DUMP_DEF);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::DUMP_DEF
+        );
     }
 
     #[test]
@@ -2744,13 +2763,53 @@ pub mod tests {
     #[test]
     fn test_deblev_enables_levenshtein_debug() {
         let (options, _) = parse_args(&["--deblev"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::LEVENSHTEIN);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::LEVENSHTEIN
+        );
     }
 
     #[test]
     fn test_debugdvbsub_enables_dvb_debug() {
         let (options, _) = parse_args(&["--debugdvbsub"]);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::DVB);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::DVB
+        );
+    }
+
+    #[test]
+    fn test_combined_debug_flags_preserve_all_selected_flags() {
+        let (options, tlt_config) = parse_args(&[
+            "--debug",
+            "--608",
+            "--708",
+            "--goppts",
+            "--vides",
+            "--parsedebug",
+            "--parsePAT",
+            "--parsePMT",
+            "--tverbose",
+        ]);
+        assert!(options.analyze_video_stream);
+        assert!(tlt_config.verbose);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE
+                | DebugMessageFlag::VERBOSE
+                | DebugMessageFlag::DECODER_608
+                | DebugMessageFlag::DECODER_708
+                | DebugMessageFlag::TIME
+                | DebugMessageFlag::VIDEO_STREAM
+                | DebugMessageFlag::PARSE
+                | DebugMessageFlag::PAT
+                | DebugMessageFlag::PMT
+                | DebugMessageFlag::TELETEXT
+        );
+        assert!(options
+            .debug_mask
+            .debug_mask()
+            .contains(DebugMessageFlag::VERBOSE));
     }
 
     #[test]
@@ -2824,7 +2883,10 @@ pub mod tests {
     fn test_tverbose_enables_teletext_verbose() {
         let (options, tlt_config) = parse_args(&["--tverbose"]);
         assert!(tlt_config.verbose);
-        assert_eq!(options.debug_mask.mask(), DebugMessageFlag::TELETEXT);
+        assert_eq!(
+            options.debug_mask.mask(),
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::TELETEXT
+        );
     }
 
     #[test]

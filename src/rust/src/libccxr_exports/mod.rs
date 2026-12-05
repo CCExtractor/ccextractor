@@ -12,6 +12,34 @@ use lib_ccxr::util::{bits::*, levenshtein::*};
 use std::convert::TryInto;
 use std::ffi::{c_char, c_int, c_uint};
 
+fn parse_output_target(messages_target: c_int) -> OutputTarget {
+    // CCX_MESSAGES_QUIET=0, CCX_MESSAGES_STDOUT=1, CCX_MESSAGES_STDERR=2
+    match messages_target {
+        0 => OutputTarget::Quiet,
+        1 => OutputTarget::Stdout,
+        2 => OutputTarget::Stderr,
+        _ => OutputTarget::Stderr, // Default to stderr for invalid values
+    }
+}
+
+fn parse_debug_mask(debug_mask: i64, debug_mask_on_debug: i64) -> DebugMessageMask {
+    let normal = debug_mask
+        .try_into()
+        .ok()
+        .map(DebugMessageFlag::from_bits_truncate)
+        .unwrap_or(DebugMessageFlag::VERBOSE);
+    let on_debug = debug_mask_on_debug
+        .try_into()
+        .ok()
+        .map(DebugMessageFlag::from_bits_truncate)
+        .unwrap_or(DebugMessageFlag::VERBOSE);
+    DebugMessageMask::new(normal, on_debug)
+}
+
+fn should_init_cea708_logger(mask: DebugMessageMask, target: OutputTarget) -> bool {
+    mask.mask().contains(DebugMessageFlag::DECODER_708) && target != OutputTarget::Quiet
+}
+
 /// Initializes the logger at the rust side.
 ///
 /// # Safety
@@ -19,27 +47,9 @@ use std::ffi::{c_char, c_int, c_uint};
 /// `ccx_options` in C must initialized properly before calling this function.
 #[no_mangle]
 pub unsafe extern "C" fn ccxr_init_basic_logger() {
-    let debug_mask = ccx_options
-        .debug_mask
-        .try_into()
-        .ok()
-        .and_then(DebugMessageFlag::from_bits)
-        .unwrap_or(DebugMessageFlag::VERBOSE);
-    let debug_mask_on_debug = ccx_options
-        .debug_mask_on_debug
-        .try_into()
-        .ok()
-        .and_then(DebugMessageFlag::from_bits)
-        .unwrap_or(DebugMessageFlag::VERBOSE);
-    let mask = DebugMessageMask::new(debug_mask, debug_mask_on_debug);
+    let mask = parse_debug_mask(ccx_options.debug_mask, ccx_options.debug_mask_on_debug);
     let gui_mode_reports = ccx_options.gui_mode_reports != 0;
-    // CCX_MESSAGES_QUIET=0, CCX_MESSAGES_STDOUT=1, CCX_MESSAGES_STDERR=2
-    let messages_target = match ccx_options.messages_target {
-        0 => OutputTarget::Quiet,
-        1 => OutputTarget::Stdout,
-        2 => OutputTarget::Stderr,
-        _ => OutputTarget::Stderr, // Default to stderr for invalid values
-    };
+    let messages_target = parse_output_target(ccx_options.messages_target as c_int);
     let _ = set_logger(CCExtractorLogger::new(
         messages_target,
         mask,
@@ -47,9 +57,9 @@ pub unsafe extern "C" fn ccxr_init_basic_logger() {
     ));
 }
 
-/// Updates the logger target after command-line arguments have been parsed.
-/// This is needed because the logger is initialized before argument parsing,
-/// and options like --quiet need to be applied afterwards.
+/// Updates the logger settings after command-line arguments have been parsed.
+/// This is needed because `ccxr_init_basic_logger` runs before argument parsing,
+/// so options like `--quiet`, `--gui-mode-reports`, and debug flags must be synced afterwards.
 ///
 /// # Safety
 ///
@@ -57,15 +67,18 @@ pub unsafe extern "C" fn ccxr_init_basic_logger() {
 /// been initialized via `ccxr_init_basic_logger` before calling this function.
 #[no_mangle]
 pub unsafe extern "C" fn ccxr_update_logger_target() {
-    // CCX_MESSAGES_QUIET=0, CCX_MESSAGES_STDOUT=1, CCX_MESSAGES_STDERR=2
-    let messages_target = match ccx_options.messages_target {
-        0 => OutputTarget::Quiet,
-        1 => OutputTarget::Stdout,
-        2 => OutputTarget::Stderr,
-        _ => OutputTarget::Stderr,
-    };
+    let messages_target = parse_output_target(ccx_options.messages_target as c_int);
+    let mask = parse_debug_mask(ccx_options.debug_mask, ccx_options.debug_mask_on_debug);
+    let gui_mode_reports = ccx_options.gui_mode_reports != 0;
+
     if let Some(mut logger) = logger_mut() {
         logger.set_target(messages_target);
+        logger.set_debug_mask(mask);
+        logger.set_gui_mode(gui_mode_reports);
+    }
+
+    if should_init_cea708_logger(mask, messages_target) {
+        crate::ccxr_init_logger();
     }
 }
 
@@ -175,5 +188,59 @@ mod tests {
             assert_eq!(ccxr_levenshtein_dist_char(null(), s.as_ptr(), 0, 3), 3);
             assert_eq!(ccxr_levenshtein_dist_char(s.as_ptr(), s.as_ptr(), 3, 3), 0);
         }
+    }
+
+    #[test]
+    fn test_parse_output_target() {
+        assert_eq!(parse_output_target(0), OutputTarget::Quiet);
+        assert_eq!(parse_output_target(1), OutputTarget::Stdout);
+        assert_eq!(parse_output_target(2), OutputTarget::Stderr);
+        assert_eq!(parse_output_target(99), OutputTarget::Stderr);
+    }
+
+    #[test]
+    fn test_parse_debug_mask_preserves_combined_flags() {
+        let combined = (DebugMessageFlag::GENERIC_NOTICE
+            | DebugMessageFlag::VERBOSE
+            | DebugMessageFlag::VIDEO_STREAM
+            | DebugMessageFlag::PARSE)
+            .bits() as i64;
+        let mask = parse_debug_mask(combined, DebugMessageFlag::VERBOSE.bits() as i64);
+        assert_eq!(
+            mask.normal_mask(),
+            DebugMessageFlag::GENERIC_NOTICE
+                | DebugMessageFlag::VERBOSE
+                | DebugMessageFlag::VIDEO_STREAM
+                | DebugMessageFlag::PARSE
+        );
+        assert!(mask.debug_mask().contains(DebugMessageFlag::VERBOSE));
+
+        // Unknown bits within u16 are truncated rather than discarding valid flags
+        let with_unknown_bit = combined | 0x8000;
+        let truncated = parse_debug_mask(with_unknown_bit, 0);
+        assert_eq!(truncated.normal_mask(), mask.normal_mask());
+
+        // Out-of-range values fall back to VERBOSE
+        let fallback = parse_debug_mask(-1, i64::from(u16::MAX) + 1);
+        assert_eq!(fallback.normal_mask(), DebugMessageFlag::VERBOSE);
+        assert!(fallback.debug_mask().contains(DebugMessageFlag::VERBOSE));
+    }
+
+    #[test]
+    fn test_should_init_cea708_logger() {
+        let with_708 = DebugMessageMask::new(
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::DECODER_708,
+            DebugMessageFlag::VERBOSE,
+        );
+        let without_708 =
+            DebugMessageMask::new(DebugMessageFlag::GENERIC_NOTICE, DebugMessageFlag::VERBOSE);
+
+        assert!(should_init_cea708_logger(with_708, OutputTarget::Stderr));
+        assert!(should_init_cea708_logger(with_708, OutputTarget::Stdout));
+        assert!(!should_init_cea708_logger(with_708, OutputTarget::Quiet));
+        assert!(!should_init_cea708_logger(
+            without_708,
+            OutputTarget::Stderr
+        ));
     }
 }
