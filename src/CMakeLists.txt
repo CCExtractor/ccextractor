@@ -289,6 +289,12 @@ endif (PKG_CONFIG_FOUND AND WITH_HARDSUBX)
 
 add_executable (ccextractor ${SOURCEFILE} ${FREETYPE_SOURCE} ${UTF8PROC_SOURCE})
 
+if (BUILD_TESTING)
+  add_test(NAME scc_final_frame
+    COMMAND ${CMAKE_COMMAND} -DCCEXTRACTOR=$<TARGET_FILE:ccextractor>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/../tests/scc_final_frame.cmake)
+endif()
+
 ########################################################
 # Build with Rust library
 ########################################################

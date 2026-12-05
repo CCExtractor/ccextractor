@@ -3,6 +3,7 @@
 
 #include "lib_ccx.h"
 #include <stdbool.h>
+#include <math.h>
 
 // Adds a parity bit if needed
 unsigned char odd_parity(const unsigned char byte)
@@ -966,12 +967,11 @@ void add_timestamp(const struct encoder_ctx *context, LLONG time, const bool dis
 
 	// SMPTE format - use configurable frame rate (issue #1191)
 	float fps = get_scc_fps(context->scc_framerate);
-	// Calculate frame number from milliseconds, ensuring it stays in valid range 0 to fps-1
-	// Use floor to avoid rounding up to fps (e.g., 29.97 -> 30 is invalid)
-	int max_frames = (int)fps;
+	// Frame labels are zero-based: 29.97 fps uses 0..29, 23.976 uses 0..23.
+	int max_frames = (int)ceilf(fps);
 	int frame = (int)(milli * fps / 1000.0f);
 	if (frame >= max_frames)
-		frame = max_frames - 1; // Cap at max valid frame (e.g., 29 for 29.97fps)
+		frame = max_frames - 1;
 	fdprintf(context->out->fh, "%02u:%02u:%02u:%02d\t", hour, minute, second, frame);
 }
 
