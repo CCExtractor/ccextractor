@@ -6,13 +6,30 @@ use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 
 use crate::bindings::*;
+use crate::libccxr_exports::{ccxr_init_basic_logger, ccxr_update_logger_target};
 use crate::{ccx_options, ccxr_parse_parameters, tlt_config};
+use lib_ccxr::util::log::{logger, logger_mut, DebugMessageFlag, DebugMessageMask, OutputTarget};
+use serial_test::serial;
 
 /// `ccxr_parse_parameters` writes to global C state, so these tests must not run concurrently.
 static PARSE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Value of `CCX_DMT_DECODER_608` in ccx_common_constants.h
+/// Values of `CCX_DMT_*` in ccx_common_constants.h
+const CCX_DMT_PARSE: i64 = 0x1;
+const CCX_DMT_VIDES: i64 = 0x2;
+const CCX_DMT_TIME: i64 = 0x4;
+const CCX_DMT_VERBOSE: i64 = 0x8;
 const CCX_DMT_DECODER_608: i64 = 0x10;
+const CCX_DMT_708: i64 = 0x20;
+const CCX_DMT_DECODER_XDS: i64 = 0x40;
+const CCX_DMT_CBRAW: i64 = 0x80;
+const CCX_DMT_GENERIC_NOTICES: i64 = 0x100;
+const CCX_DMT_TELETEXT: i64 = 0x200;
+const CCX_DMT_PAT: i64 = 0x400;
+const CCX_DMT_PMT: i64 = 0x800;
+const CCX_DMT_LEVENSHTEIN: i64 = 0x1000;
+const CCX_DMT_DVB: i64 = 0x2000;
+const CCX_DMT_DUMPDEF: i64 = 0x4000;
 
 /// Run `args` (without the program name) the way `main()` does, and return the exit code and
 /// copies of the C options and teletext config it produced.
@@ -116,9 +133,80 @@ fn cases() -> Vec<Case> {
             },
         ),
         case(&[&["--ucla"], &["-ucla"], &["-UCLA"]], |o, _| o.ucla == 1),
-        case(&[&["--608"], &["-608"]], |o, _| {
-            o.debug_mask & CCX_DMT_DECODER_608 != 0
+        case(&[&["--debug"], &["-debug"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_VERBOSE)
         }),
+        case(&[&["--608"], &["-608"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_DECODER_608)
+        }),
+        case(&[&["--708"], &["-708"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_708)
+        }),
+        case(&[&["--goppts"], &["-goppts"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_TIME)
+        }),
+        case(&[&["--xdsdebug"], &["-xdsdebug"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_DECODER_XDS) && o.transcript_settings.xds == 1
+        }),
+        case(&[&["--vides"], &["-vides"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_VIDES) && o.analyze_video_stream == 1
+        }),
+        case(&[&["--cbraw"], &["-cbraw"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_CBRAW)
+        }),
+        case(&[&["--parsedebug"], &["-parsedebug"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_PARSE)
+        }),
+        case(
+            &[
+                &["--parsePAT"],
+                &["-parsePAT"],
+                &["--parsepat"],
+                &["-parsepat"],
+                &["--pat"],
+                &["-pat"],
+            ],
+            |o, _| debug_mask_has(o, CCX_DMT_PAT),
+        ),
+        case(
+            &[
+                &["--parsePMT"],
+                &["-parsePMT"],
+                &["--parsepmt"],
+                &["-parsepmt"],
+                &["--pmt"],
+                &["-pmt"],
+            ],
+            |o, _| debug_mask_has(o, CCX_DMT_PMT),
+        ),
+        case(&[&["--dumpdef"], &["-dumpdef"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_DUMPDEF)
+        }),
+        case(&[&["--deblev"], &["-deblev"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_LEVENSHTEIN)
+        }),
+        case(&[&["--debugdvbsub"], &["-debugdvbsub"]], |o, _| {
+            debug_mask_has(o, CCX_DMT_DVB)
+        }),
+        case(&[&["--tverbose"], &["-tverbose"]], |o, t| {
+            debug_mask_has(o, CCX_DMT_TELETEXT) && t.verbose() == 1
+        }),
+        case(
+            &[
+                &["--debug", "--608", "--708", "--goppts", "--vides"],
+                &["-debug", "-608", "-708", "-goppts", "-vides"],
+            ],
+            |o, _| {
+                debug_mask_has(
+                    o,
+                    CCX_DMT_VERBOSE
+                        | CCX_DMT_DECODER_608
+                        | CCX_DMT_708
+                        | CCX_DMT_TIME
+                        | CCX_DMT_VIDES,
+                ) && o.analyze_video_stream == 1
+            },
+        ),
         case(&[&["--no-fontcolor"], &["-nofontcolor"]], |o, _| {
             o.nofontcolor == 1 && o.enc_cfg.no_font_color == 1
         }),
@@ -214,6 +302,12 @@ fn cases() -> Vec<Case> {
     ]
 }
 
+/// Whether `o.debug_mask` includes `flags` as well as default notices, and preserves `VERBOSE` on debug mode.
+fn debug_mask_has(o: &ccx_s_options, flags: i64) -> bool {
+    let expected = CCX_DMT_GENERIC_NOTICES | flags;
+    (o.debug_mask & expected) == expected && (o.debug_mask_on_debug & CCX_DMT_VERBOSE) != 0
+}
+
 /// Whether an output format option set `format` in both C places and marked it as chosen.
 fn output_format_is(o: &ccx_s_options, format: ccx_output_format) -> bool {
     o.write_format == format && o.enc_cfg.write_format == format && o.write_format_rewritten == 1
@@ -232,6 +326,107 @@ fn test_cases_reach_c() {
                 args
             );
         }
+    }
+}
+
+struct LoggerRestoreGuard {
+    prev: Option<(OutputTarget, DebugMessageMask, bool)>,
+}
+
+impl LoggerRestoreGuard {
+    fn capture() -> Self {
+        Self {
+            prev: logger().map(|g| (g.target(), g.debug_mask(), g.is_gui_mode())),
+        }
+    }
+}
+
+impl Drop for LoggerRestoreGuard {
+    fn drop(&mut self) {
+        if let Some(mut guard) = logger_mut() {
+            let (target, mask, gui_mode) = self.prev.take().unwrap_or((
+                OutputTarget::Stdout,
+                DebugMessageMask::new(DebugMessageFlag::VERBOSE, DebugMessageFlag::VERBOSE),
+                false,
+            ));
+            guard.set_target(target);
+            guard.set_debug_mask(mask);
+            guard.set_gui_mode(gui_mode);
+        }
+    }
+}
+
+#[test]
+#[serial]
+fn test_update_logger_target_syncs_parsed_debug_flags() {
+    let _guard = PARSE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = LoggerRestoreGuard::capture();
+    let args = [
+        "ccextractor",
+        "input.ts",
+        "--vides",
+        "--parsedebug",
+        "--gui-mode-reports",
+        "--stdout",
+    ];
+    let arguments: Vec<CString> = args.iter().map(|arg| CString::new(*arg).unwrap()).collect();
+    let mut argv: Vec<*mut std::os::raw::c_char> = arguments
+        .iter()
+        .map(|arg| arg.as_ptr().cast_mut())
+        .collect();
+
+    unsafe {
+        ccx_options = std::mem::zeroed();
+        tlt_config = std::mem::zeroed();
+        ccx_options.messages_target = 1; // CCX_MESSAGES_STDOUT
+        ccxr_init_basic_logger();
+        assert_eq!(ccxr_parse_parameters(argv.len() as _, argv.as_mut_ptr()), 0);
+        ccxr_update_logger_target();
+    }
+
+    let guard = logger().expect("logger must be initialized");
+    assert_eq!(guard.target(), OutputTarget::Stderr);
+    assert!(guard.is_gui_mode());
+    let expected_normal =
+        DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::VIDEO_STREAM | DebugMessageFlag::PARSE;
+    assert_eq!(guard.debug_mask().normal_mask(), expected_normal);
+    assert_eq!(
+        guard.debug_mask().debug_mask(),
+        expected_normal | DebugMessageFlag::VERBOSE
+    );
+}
+
+#[test]
+#[serial]
+fn test_update_logger_target_updates_target_from_c_options() {
+    let _guard = PARSE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = LoggerRestoreGuard::capture();
+
+    unsafe {
+        ccx_options = std::mem::zeroed();
+        ccx_options.messages_target = 2; // CCX_MESSAGES_STDERR
+        ccxr_init_basic_logger();
+
+        ccx_options.messages_target = 0; // CCX_MESSAGES_QUIET
+        ccxr_update_logger_target();
+        assert_eq!(
+            logger().expect("logger initialized").target(),
+            OutputTarget::Quiet
+        );
+
+        ccx_options.messages_target = 1; // CCX_MESSAGES_STDOUT
+        ccxr_update_logger_target();
+        assert_eq!(
+            logger().expect("logger initialized").target(),
+            OutputTarget::Stdout
+        );
+
+        ccx_options.messages_target = 2; // CCX_MESSAGES_STDERR
+        ccxr_update_logger_target();
+        assert_eq!(
+            logger().expect("logger initialized").target(),
+            OutputTarget::Stderr
+        );
     }
 }
 
@@ -279,7 +474,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     // File name related options
     "stdout",
     "pesheader",
-    "debugdvbsub",
     "ignoreptsjumps",
     "fixptsjumps",
     // Output File Segmentation
@@ -327,7 +521,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "no-autotimeref",
     "no-scte20",
     "webvtt-create-css",
-    "deblev",
     "analyzevideo",
     "timestamp-map",
     // Output formats
@@ -402,22 +595,11 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "endcreditsforatleast",
     "endcreditsforatmost",
     // Options that affect debug data
-    "debug",
-    "708",
-    "goppts",
-    "xdsdebug",
-    "vides",
-    "cbraw",
     "no-sync",
     "fullbin",
-    "parsedebug",
-    "parsePAT",
-    "parsePMT",
-    "dumpdef",
     "investigate-packets",
     // Teletext related options
     "tpages-all",
-    "tverbose",
     "teletext",
     "no-teletext",
     // Transcript customizing options

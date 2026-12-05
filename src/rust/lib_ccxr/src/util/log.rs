@@ -169,6 +169,12 @@ impl DebugMessageMask {
         }
     }
 
+    /// Enable an additional flag in Normal Mode (and Debug Mode, which is always a superset).
+    pub fn enable_flag(&mut self, flag: DebugMessageFlag) {
+        self.mask_on_normal.insert(flag);
+        self.mask_on_debug.insert(flag);
+    }
+
     /// Set the mode to Normal or Debug Mode based on `false` or `true` respectively.
     pub fn set_debug_mode(&mut self, mode: bool) {
         self.debug_mode = mode;
@@ -264,6 +270,16 @@ impl<'a> CCExtractorLogger {
         self.debug_mask.is_debug_mode()
     }
 
+    /// Returns the currently set debug message mask.
+    pub fn debug_mask(&self) -> DebugMessageMask {
+        self.debug_mask
+    }
+
+    /// Sets the debug message mask for filtering debug messages.
+    pub fn set_debug_mask(&mut self, debug_mask: DebugMessageMask) {
+        self.debug_mask = debug_mask;
+    }
+
     /// Returns the currently set target for logging messages.
     pub fn target(&self) -> OutputTarget {
         self.target
@@ -277,6 +293,11 @@ impl<'a> CCExtractorLogger {
     /// Check if the messages are intercepted by GUI.
     pub fn is_gui_mode(&self) -> bool {
         self.gui_mode
+    }
+
+    /// Sets whether log messages are formatted for GUI interception.
+    pub fn set_gui_mode(&mut self, gui_mode: bool) {
+        self.gui_mode = gui_mode;
     }
 
     fn print(&self, args: &Arguments<'a>) {
@@ -586,4 +607,57 @@ pub fn send_gui(message: GuiXdsMessage) {
     logger()
         .expect("Logger is not yet initialized")
         .send_gui(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enable_flag_preserves_existing_and_updates_both_masks() {
+        let mut mask =
+            DebugMessageMask::new(DebugMessageFlag::GENERIC_NOTICE, DebugMessageFlag::VERBOSE);
+        mask.enable_flag(DebugMessageFlag::DECODER_608);
+        mask.enable_flag(DebugMessageFlag::VIDEO_STREAM);
+
+        assert_eq!(
+            mask.normal_mask(),
+            DebugMessageFlag::GENERIC_NOTICE
+                | DebugMessageFlag::DECODER_608
+                | DebugMessageFlag::VIDEO_STREAM
+        );
+        assert_eq!(
+            mask.debug_mask(),
+            DebugMessageFlag::GENERIC_NOTICE
+                | DebugMessageFlag::VERBOSE
+                | DebugMessageFlag::DECODER_608
+                | DebugMessageFlag::VIDEO_STREAM
+        );
+
+        mask.set_debug_mode(true);
+        assert!(mask.mask().contains(DebugMessageFlag::VIDEO_STREAM));
+        assert!(mask.mask().contains(DebugMessageFlag::VERBOSE));
+    }
+
+    #[test]
+    fn logger_setters_update_target_mask_and_gui_mode() {
+        let mut log = CCExtractorLogger::new(
+            OutputTarget::Stdout,
+            DebugMessageMask::new(DebugMessageFlag::GENERIC_NOTICE, DebugMessageFlag::VERBOSE),
+            false,
+        );
+        let updated = DebugMessageMask::new(
+            DebugMessageFlag::GENERIC_NOTICE | DebugMessageFlag::PARSE,
+            DebugMessageFlag::VERBOSE,
+        );
+
+        log.set_target(OutputTarget::Stderr);
+        log.set_debug_mask(updated);
+        log.set_gui_mode(true);
+
+        assert_eq!(log.target(), OutputTarget::Stderr);
+        assert_eq!(log.debug_mask().normal_mask(), updated.normal_mask());
+        assert_eq!(log.debug_mask().debug_mask(), updated.debug_mask());
+        assert!(log.is_gui_mode());
+    }
 }
