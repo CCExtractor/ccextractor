@@ -104,6 +104,17 @@ pub fn is_scc_file(buffer: &[u8]) -> bool {
     data.len() >= SCC_HEADER.len() && &data[..SCC_HEADER.len()] == SCC_HEADER
 }
 
+/// Length of the complete lines at the start of `buffer`, up to and including
+/// the last `\n`. SCC input is read in fixed-size chunks, so the last line of a
+/// chunk may be cut off. Only this many bytes should be parsed; the rest must
+/// be kept and parsed with the next chunk.
+pub fn complete_lines_len(buffer: &[u8]) -> usize {
+    buffer
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |pos| pos + 1)
+}
+
 /// Parse SMPTE timecode to milliseconds
 ///
 /// Format: HH:MM:SS:FF or HH:MM:SS;FF (drop-frame uses semicolon)
@@ -478,6 +489,47 @@ mod tests {
         assert_eq!(caption_count, 3); // 2 from first line + 1 from second
         assert_eq!(timing_count, 2); // One per line
         assert_eq!(last_time_ms, 1000); // Last timing was at 1 second
+    }
+
+    #[test]
+    fn test_complete_lines_len() {
+        assert_eq!(complete_lines_len(b""), 0);
+        assert_eq!(complete_lines_len(b"00:00:01:00\t9420"), 0);
+        assert_eq!(complete_lines_len(b"a\nb\n"), 4);
+        assert_eq!(complete_lines_len(b"a\r\nb\r\n00:00:0"), 6);
+    }
+
+    #[test]
+    fn test_line_split_across_chunks_is_not_lost() {
+        // A line cut at the end of one chunk must be parsed whole with the
+        // next chunk, as if the file had been read in one piece.
+        let content =
+            "Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9420 c1c1 942f\n\n00:00:03:00\t942c 942c\n";
+        let whole = parse_scc(content, SccFrameRate::Fps29_97).lines;
+
+        for cut in 1..content.len() {
+            let (first, rest) = content.as_bytes().split_at(cut);
+            let used = complete_lines_len(first);
+            let mut lines = parse_scc(
+                std::str::from_utf8(&first[..used]).unwrap(),
+                SccFrameRate::Fps29_97,
+            )
+            .lines;
+            let mut carried = first[used..].to_vec();
+            carried.extend_from_slice(rest);
+            lines.extend(
+                parse_scc(
+                    std::str::from_utf8(&carried).unwrap(),
+                    SccFrameRate::Fps29_97,
+                )
+                .lines,
+            );
+            assert_eq!(lines.len(), whole.len(), "cut at byte {cut}");
+            for (a, b) in lines.iter().zip(whole.iter()) {
+                assert_eq!(a.time_ms, b.time_ms, "cut at byte {cut}");
+                assert_eq!(a.pairs, b.pairs, "cut at byte {cut}");
+            }
+        }
     }
 
     #[test]
