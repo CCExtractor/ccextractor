@@ -2007,6 +2007,25 @@ pub mod tests {
     }
 
     #[test]
+    fn test_datastreamtype_accepts_hevc() {
+        for value in ["0x24", "36"] {
+            let (options, _) = parse_args(&["--datastreamtype", value]);
+            assert_eq!(options.demux_cfg.ts_datastreamtype, StreamType::VideoHevc);
+        }
+    }
+
+    #[test]
+    fn test_streamtype_accepts_hevc() {
+        for value in ["0x24", "36"] {
+            let (options, _) = parse_args(&["--streamtype", value]);
+            assert_eq!(
+                options.demux_cfg.ts_forced_streamtype,
+                StreamType::VideoHevc
+            );
+        }
+    }
+
+    #[test]
     fn test_cc2_selects_channel_2() {
         let (options, _) = parse_args(&["--cc2"]);
         assert_eq!(options.cc_channel, 2);
