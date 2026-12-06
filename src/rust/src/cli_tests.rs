@@ -167,6 +167,39 @@ fn cases() -> Vec<Case> {
         case(&[&["--mkv"], &["-mkv"]], |o, _| {
             o.demux_cfg.auto_stream == ccx_stream_mode_enum_CCX_SM_MKV as _
         }),
+        case(
+            &[
+                &["--datastreamtype", "0x24"],
+                &["--datastreamtype=0x24"],
+                &["--datastreamtype", "36"],
+                &["-datastreamtype", "0x24"],
+            ],
+            |o, _| o.demux_cfg.ts_datastreamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_HEVC as _,
+        ),
+        case(
+            &[&["--datastreamtype", "0x02"], &["--datastreamtype", "2"]],
+            |o, _| {
+                o.demux_cfg.ts_datastreamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_MPEG2 as _
+            },
+        ),
+        case(
+            &[
+                &["--streamtype", "0x24"],
+                &["--streamtype=0x24"],
+                &["--streamtype", "36"],
+                &["-streamtype", "0x24"],
+            ],
+            |o, _| {
+                o.demux_cfg.ts_forced_streamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_HEVC as _
+            },
+        ),
+        case(
+            &[&["--streamtype", "0x06"], &["--streamtype", "6"]],
+            |o, _| {
+                o.demux_cfg.ts_forced_streamtype
+                    == ccx_stream_type_CCX_STREAM_TYPE_PRIVATE_MPEG2 as _
+            },
+        ),
         case(&[&["--null-terminated"]], |o, _| {
             o.enc_cfg.frame_terminator_0 == 1
         }),
@@ -320,8 +353,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "multiprogram",
     "list-tracks",
     "datapid",
-    "datastreamtype",
-    "streamtype",
     "hauppauge",
     "mp4vidtrack",
     "no-autotimeref",
