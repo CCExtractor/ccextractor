@@ -469,6 +469,17 @@ int write_cc_buffer_as_webvtt(struct eia608_screen *data, struct encoder_ctx *co
 	{
 		if (data->row_used[i])
 		{
+			// With --trim, write only the columns from the first to the last non-blank character
+			int first = 0, last = COLUMNS;
+			if (context->trim_subs)
+			{
+				find_limit_characters(data->characters[i], &first, &last, CCX_DECODER_608_SCREEN_WIDTH);
+				if (first == -1) // Row is all blanks, nothing to write
+				{
+					continue;
+				}
+			}
+
 			char timeline[128] = "";
 
 			snprintf(timeline, sizeof(timeline), "%02u:%02u:%02u.%03u --> %02u:%02u:%02u.%03u line:%s%%%s",
@@ -533,7 +544,7 @@ int write_cc_buffer_as_webvtt(struct eia608_screen *data, struct encoder_ctx *co
 				}
 
 				// write current text symbol
-				if (line[j] != '\0')
+				if (line[j] != '\0' && j >= first && j <= last)
 				{
 					unsigned char c = data->characters[i][j];
 					if (c == '&')
