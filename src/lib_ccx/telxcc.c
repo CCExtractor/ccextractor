@@ -1442,10 +1442,11 @@ void process_telx_packet(struct TeletextCtx *ctx, data_unit_t data_unit_id, tele
 		// a character location and overwriting the existing character defined on the Level 1 page
 		// ETS 300 706, annex B.2.2: Packets with Y = 26 shall be transmitted before any packets with Y = 1 to Y = 25;
 		// so page_buffer.text[y][i] may already contain any character received
-		// in frame number 26, skip original G0 character
+		// in frame number 26, skip original G0 character. A row sent again in the same transmission
+		// replaces the earlier copy, except for the characters X/26 placed (marked in g2_char_present).
 		for (uint8_t i = 0; i < 40; i++)
 		{
-			if (ctx->page_buffer.text[y][i] == 0x00)
+			if (ctx->page_buffer.g2_char_present[y][i] == 0)
 				ctx->page_buffer.text[y][i] = packet->data[i];
 		}
 		ctx->page_buffer.tainted = YES;
@@ -1515,6 +1516,7 @@ void process_telx_packet(struct TeletextCtx *ctx, data_unit_t data_unit_id, tele
 				{
 					remap_g0_charset(0);
 					ctx->page_buffer.text[x26_row][x26_col] = 0x40;
+					ctx->page_buffer.g2_char_present[x26_row][x26_col] = 1;
 				}
 			}
 
