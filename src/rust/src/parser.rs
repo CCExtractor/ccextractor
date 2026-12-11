@@ -574,13 +574,14 @@ impl OptionsExt for Options {
                 }
 
                 if let Some(ref value) = args.min_sub_duration {
-                    if *value == 0.0 {
+                    if !value.is_finite() || *value <= 0.0 {
                         fatal!(
                             cause = ExitCause::MalformedParameter;
                            "Invalid minimum subtitle duration"
                         );
                     }
-                    self.hardsubx_min_sub_duration = Timestamp::from_millis((1000.0 * *value) as _);
+                    self.hardsubx_min_sub_duration =
+                        Timestamp::from_millis((1000.0 * (*value as f64)).round() as i64);
                 }
 
                 if args.detect_italics {
@@ -3449,5 +3450,25 @@ pub mod tests {
                 file2.to_str().unwrap().to_string(),
             ])
         );
+    }
+
+    #[cfg(feature = "hardsubx_ocr")]
+    #[test]
+    fn test_hardsubx_min_sub_duration_preserves_millis() {
+        for (arg, expected_ms) in [
+            ("0.25", 250),
+            ("0.29", 290),
+            ("0.5", 500),
+            ("1.005", 1005),
+            ("1.15", 1150),
+            ("1.5", 1500),
+        ] {
+            let (options, _) = parse_args(&["--hardsubx", "--min-sub-duration", arg]);
+            assert_eq!(
+                options.hardsubx_min_sub_duration.millis(),
+                expected_ms,
+                "--min-sub-duration {arg}"
+            );
+        }
     }
 }
