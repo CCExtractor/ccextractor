@@ -51,8 +51,8 @@ struct cc_subtitle * helper_create_sub(char * str, LLONG time_from, LLONG time_t
 
 	struct cc_bitmap *rect = calloc(1, sizeof(*rect));
 	ck_assert_ptr_nonnull(rect);
-	rect->data0 = (unsigned char *)strdup(str);
-	ck_assert_ptr_nonnull(rect->data0);
+	rect->ocr_text = strdup(str);
+	ck_assert_ptr_nonnull(rect->ocr_text);
 
 	sub->data = rect;
 	sub->nb_data = 1;
@@ -60,25 +60,7 @@ struct cc_subtitle * helper_create_sub(char * str, LLONG time_from, LLONG time_t
 	return sub;
 }
 
-// -------------------------------------
-// MOCKS
-// -------------------------------------
 struct encoder_ctx * context;
-
-char *paraof_ocrtext(struct cc_subtitle *sub, struct encoder_ctx *context) {
-	// this is OCR -> text converter.
-	// now, in our test cases, we will pass TEXT instead of OCR.
-	// and will return passed text as result
-	(void)context;
-#ifdef ENABLE_OCR
-	struct cc_bitmap *rect = sub->data;
-	return strdup((const char *)rect->data0);
-#else
-	(void)sub;
-	return NULL;
-#endif
-
-}
 
 // -------------------------------------
 // TEST preparations
@@ -88,6 +70,9 @@ void setup(void)
 	context = calloc(1, sizeof(*context));
 	ck_assert_ptr_nonnull(context);
 	context->prev_start = -1;
+	context->encoded_crlf[0] = '\r';
+	context->encoded_crlf[1] = '\n';
+	context->encoded_crlf_length = 2;
 	sbs_reset_context();
 }
 
@@ -147,17 +132,17 @@ START_TEST(test_sbs_append_string_two_separate)
 test_sbs_append_string_two_separate\n\
 =====================\n"
 	);
-	unsigned char * test_strings[] = {
+	const char *test_strings[] = {
 		"First string.",
 		"Second string."
 	};
 	struct cc_subtitle * sub;
-	unsigned char * str;
+	char *str;
 
 	// first string
 	str = strdup(test_strings[0]);
 	sub = NULL;
-	sub = sbs_append_string(str, 1, 20, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 1, 20, sbs_init_context());
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, test_strings[0]);
 	ck_assert_int_eq(sub->start_time, 1);
@@ -166,7 +151,7 @@ test_sbs_append_string_two_separate\n\
 	// second string:
 	str = strdup(test_strings[1]);
 	sub = NULL;
-	sub = sbs_append_string(str, 21, 40, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 21, 40, sbs_init_context());
 
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, test_strings[1]);
@@ -186,13 +171,13 @@ START_TEST(test_sbs_append_string_two_with_broken_sentence)
 
 	// first string
 	str = strdup(test_strings[0]);
-	sub = sbs_append_string(str, 1, 3, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 1, 3, sbs_init_context());
 
 	ck_assert_ptr_eq(sub, NULL);
 
 	// second string:
 	str = strdup(test_strings[1]);
-	sub = sbs_append_string(str, 4, 5, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 4, 5, sbs_init_context());
 
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, "First string ends here, deabbea.");
@@ -212,14 +197,14 @@ START_TEST(test_sbs_append_string_two_intersecting)
 
 	// first string
 	str = strdup(test_strings[0]);
-	sub = sbs_append_string(str, 1, 20, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 1, 20, sbs_init_context());
 
 	ck_assert_ptr_eq(sub, NULL);
 	free(sub);
 
 	// second string:
 	str = strdup(test_strings[1]);
-	sub = sbs_append_string(str, 21, 40, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 21, 40, sbs_init_context());
 
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, "First string ends here.");
