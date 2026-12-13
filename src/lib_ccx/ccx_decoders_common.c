@@ -243,6 +243,9 @@ void dinit_cc_decode(struct lib_cc_decode **ctx)
 		{
 			freep(&bitmap->data0);
 			freep(&bitmap->data1);
+#ifdef ENABLE_OCR
+			freep(&bitmap->ocr_text);
+#endif
 		}
 	}
 	/* Free any leftover XDS strings that weren't processed by the encoder */
@@ -732,6 +735,9 @@ void free_subtitle(struct cc_subtitle *sub)
 		{
 			freep(&bitmap->data0);
 			freep(&bitmap->data1);
+#ifdef ENABLE_OCR
+			freep(&bitmap->ocr_text);
+#endif
 		}
 	}
 	freep(&sub->data);
