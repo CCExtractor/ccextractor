@@ -93,6 +93,7 @@ int write_cc_bitmap_as_transcript(struct cc_subtitle *sub, struct encoder_ctx *c
 			}
 
 			write_wrapped(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
+			ret = 1;
 		}
 	}
 #endif

@@ -1026,16 +1026,34 @@ static int dvbsub_parse_pixel_data_block(void *dvb_ctx,
 				break;
 
 			case 0x20:
+				if (buf_end - buf < 2)
+				{
+					mprint("In dvbsub_parse_pixel_data_block(): Truncated 2-to-4-bit map table.\n");
+					parseerror = 1;
+					goto exitfunc;
+				}
 				map2to4[0] = (*buf) >> 4;
 				map2to4[1] = (*buf++) & 0xf;
 				map2to4[2] = (*buf) >> 4;
 				map2to4[3] = (*buf++) & 0xf;
 				break;
 			case 0x21:
+				if (buf_end - buf < 4)
+				{
+					mprint("In dvbsub_parse_pixel_data_block(): Truncated 2-to-8-bit map table.\n");
+					parseerror = 1;
+					goto exitfunc;
+				}
 				for (i = 0; i < 4; i++)
 					map2to8[i] = *buf++;
 				break;
 			case 0x22:
+				if (buf_end - buf < 16)
+				{
+					mprint("In dvbsub_parse_pixel_data_block(): Truncated 4-to-8-bit map table.\n");
+					parseerror = 1;
+					goto exitfunc;
+				}
 				for (i = 0; i < 16; i++)
 					map4to8[i] = *buf++;
 				break;
@@ -1807,7 +1825,8 @@ void dvbsub_handle_display_segment(struct encoder_ctx *enc_ctx,
 		}
 		if (timeok)
 		{
-			encode_sub(enc_ctx->prev, sub->prev); // we encode it
+			if (encode_sub(enc_ctx->prev, sub->prev) > 0) // we encode it
+				dec_ctx->saw_caption_block = 1;
 
 			enc_ctx->last_string = enc_ctx->prev->last_string; // Update last recognized string (used in Matroska)
 			enc_ctx->prev->last_string = NULL;
