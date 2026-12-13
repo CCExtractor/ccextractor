@@ -125,6 +125,7 @@ typedef struct DVBSubObject
 	int version;
 
 	int type;
+	char *text;
 
 	DVBSubObjectDisplay *display_list;
 
@@ -156,6 +157,7 @@ typedef struct DVBSubRegion
 	uint8_t *pbuf;
 	int buf_size;
 	int dirty;
+	int has_pixels;
 
 	DVBSubObjectDisplay *display_list;
 
@@ -352,6 +354,7 @@ static void delete_region_display_list(DVBSubContext *ctx, DVBSubRegion *region)
 
 					*obj2_ptr = obj2->next;
 
+					freep(&obj2->text);
 					free(obj2);
 				}
 			}
@@ -387,6 +390,7 @@ static void delete_objects(DVBSubContext *ctx)
 
 		ctx->object_list = object->next;
 
+		freep(&object->text);
 		free(object);
 	}
 }
@@ -1053,6 +1057,121 @@ exitfunc:
 	return parseerror ? -1 : 0;
 }
 
+static size_t dvbsub_append_utf8(char *dst, uint32_t cp)
+{
+	if (cp <= 0x7F)
+	{
+		dst[0] = (char)cp;
+		return 1;
+	}
+	if (cp <= 0x7FF)
+	{
+		dst[0] = (char)(0xC0 | (cp >> 6));
+		dst[1] = (char)(0x80 | (cp & 0x3F));
+		return 2;
+	}
+	if (cp <= 0xFFFF)
+	{
+		dst[0] = (char)(0xE0 | (cp >> 12));
+		dst[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+		dst[2] = (char)(0x80 | (cp & 0x3F));
+		return 3;
+	}
+	dst[0] = (char)(0xF0 | (cp >> 18));
+	dst[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+	dst[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+	dst[3] = (char)(0x80 | (cp & 0x3F));
+	return 4;
+}
+
+/* ETSI EN 300 743 section 7.2.5.2: string-coded object (coding_method == 1). */
+static int dvbsub_decode_string_object(const uint8_t *buf, const uint8_t *buf_end, char **out_text)
+{
+	uint8_t number_of_codes;
+	char *text;
+	size_t out_len = 0;
+
+	if (buf >= buf_end)
+	{
+		mprint("dvbsub_parse_object_segment(): Missing character count\n");
+		return -1;
+	}
+
+	number_of_codes = *buf++;
+	if ((size_t)(buf_end - buf) < (size_t)number_of_codes * 2)
+	{
+		mprint("dvbsub_parse_object_segment(): Character data size too large\n");
+		return -1;
+	}
+
+	if (number_of_codes == 0)
+	{
+		*out_text = NULL;
+		return 0;
+	}
+
+	/* Each 16-bit code unit expands to at most 3 UTF-8 bytes (or 4 per surrogate pair). */
+	text = (char *)malloc((size_t)number_of_codes * 3 + 1);
+	if (!text)
+	{
+		fatal(EXIT_NOT_ENOUGH_MEMORY, "In dvbsub_decode_string_object: Out of memory.");
+	}
+
+	for (unsigned int i = 0; i < number_of_codes; i++)
+	{
+		uint32_t cp = RB16(buf + (size_t)i * 2);
+
+		if (cp == 0x0000)
+			continue;
+
+		if (cp == 0x000D)
+		{
+			if (i + 1 < number_of_codes && RB16(buf + (size_t)(i + 1) * 2) == 0x000A)
+				continue;
+			cp = '\n';
+		}
+		else if (cp == 0x008A)
+		{
+			cp = '\n';
+		}
+		else if (cp >= 0xD800 && cp <= 0xDBFF)
+		{
+			if (i + 1 < number_of_codes)
+			{
+				uint32_t low = RB16(buf + (size_t)(i + 1) * 2);
+				if (low >= 0xDC00 && low <= 0xDFFF)
+				{
+					cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+					i++;
+				}
+				else
+				{
+					cp = 0xFFFD;
+				}
+			}
+			else
+			{
+				cp = 0xFFFD;
+			}
+		}
+		else if (cp >= 0xDC00 && cp <= 0xDFFF)
+		{
+			cp = 0xFFFD;
+		}
+
+		out_len += dvbsub_append_utf8(text + out_len, cp);
+	}
+
+	text[out_len] = '\0';
+	if (out_len == 0)
+	{
+		free(text);
+		text = NULL;
+	}
+	*out_text = text;
+	return 0;
+}
+
 static int dvbsub_parse_object_segment(void *dvb_ctx, const uint8_t *buf,
 				       int buf_size)
 {
@@ -1065,6 +1184,12 @@ static int dvbsub_parse_object_segment(void *dvb_ctx, const uint8_t *buf,
 	int top_field_len, bottom_field_len;
 
 	int coding_method, non_modifying_color;
+
+	if (buf_size < 3)
+	{
+		mprint("dvbsub_parse_object_segment(): Truncated object segment\n");
+		return -1;
+	}
 
 	object_id = RB16(buf);
 	buf += 2;
@@ -1079,6 +1204,12 @@ static int dvbsub_parse_object_segment(void *dvb_ctx, const uint8_t *buf,
 
 	if (coding_method == 0)
 	{
+		if (buf + 4 > buf_end)
+		{
+			mprint("dvbsub_parse_object_segment(): Truncated pixel object header\n");
+			return -1;
+		}
+		freep(&object->text);
 		top_field_len = RB16(buf);
 		buf += 2;
 		bottom_field_len = RB16(buf);
@@ -1095,6 +1226,7 @@ static int dvbsub_parse_object_segment(void *dvb_ctx, const uint8_t *buf,
 		{
 			const uint8_t *block = buf;
 			int bfl = bottom_field_len;
+			DVBSubRegion *region;
 
 			if (dvbsub_parse_pixel_data_block(dvb_ctx, display, block,
 							  top_field_len, 0, non_modifying_color))
@@ -1117,15 +1249,33 @@ static int dvbsub_parse_object_segment(void *dvb_ctx, const uint8_t *buf,
 				mprint("dvbsub_parse_object_segment(): Something went wrong. Giving up on block (2).\n");
 				return -1;
 			}
+
+			region = get_region(ctx, display->region_id);
+			if (region)
+				region->has_pixels = 1;
 		}
 	}
 	else if (coding_method == 1)
 	{
-		mprint("FIXME support for string coding standard\n");
+		char *decoded_text = NULL;
+		if (dvbsub_decode_string_object(buf, buf_end, &decoded_text) < 0)
+			return -1;
+
+		freep(&object->text);
+		object->text = decoded_text;
+
+		for (display = object->display_list; display;
+		     display = display->object_list_next)
+		{
+			DVBSubRegion *region = get_region(ctx, display->region_id);
+			if (region)
+				region->dirty = 1;
+		}
 	}
 	else
 	{
 		mprint("Unknown object coding %d\n", coding_method);
+		return -1;
 	}
 	return 0;
 }
@@ -1303,14 +1453,24 @@ static void dvbsub_parse_region_segment(void *dvb_ctx, const uint8_t *buf,
 	dbg_print(CCX_DMT_DVB, ", REGION %d WIDTH: %d, ", region_id, region->width);
 	dbg_print(CCX_DMT_DVB, "REGION %d HEIGHT: %d", region_id, region->height);
 
+	if (region->height > 0 && region->width > INT_MAX / region->height)
+		return;
+
 	if (region->width * region->height != region->buf_size)
 	{
 		freep(&region->pbuf);
 		region->buf_size = region->width * region->height;
-		region->pbuf = (uint8_t *)malloc(region->buf_size);
-		if (!region->pbuf)
+		if (region->buf_size > 0)
 		{
-			fatal(EXIT_NOT_ENOUGH_MEMORY, "In dvbsub_parse_region_segment: Out of memory allocating pbuf.");
+			region->pbuf = (uint8_t *)malloc(region->buf_size);
+			if (!region->pbuf)
+			{
+				fatal(EXIT_NOT_ENOUGH_MEMORY, "In dvbsub_parse_region_segment: Out of memory allocating pbuf.");
+			}
+		}
+		else
+		{
+			region->pbuf = NULL;
 		}
 		fill = 1;
 		region->dirty = 0;
@@ -1339,7 +1499,11 @@ static void dvbsub_parse_region_segment(void *dvb_ctx, const uint8_t *buf,
 	}
 
 	if (fill)
-		memset(region->pbuf, region->bgcolor, region->buf_size);
+	{
+		if (region->pbuf && region->buf_size > 0)
+			memset(region->pbuf, region->bgcolor, region->buf_size);
+		region->has_pixels = 0;
+	}
 
 	delete_region_display_list(ctx, region);
 
@@ -1533,6 +1697,145 @@ static void dvbsub_parse_display_definition_segment(void *dvb_ctx,
 	}
 }
 
+typedef struct DVBTextFragment
+{
+	int x;
+	int y;
+	int seq;
+	const char *text;
+} DVBTextFragment;
+
+static int dvbsub_cmp_text_fragment(const void *a, const void *b)
+{
+	const DVBTextFragment *fa = (const DVBTextFragment *)a;
+	const DVBTextFragment *fb = (const DVBTextFragment *)b;
+	if (fa->y != fb->y)
+		return (fa->y > fb->y) - (fa->y < fb->y);
+	if (fa->x != fb->x)
+		return (fa->x > fb->x) - (fa->x < fb->x);
+	/* Lists are head-inserted, so higher seq appeared earlier in the stream. */
+	return (fb->seq > fa->seq) - (fb->seq < fa->seq);
+}
+
+static char *dvbsub_collect_display_text(DVBSubContext *ctx, int *out_min_y)
+{
+	DVBSubRegionDisplay *reg_disp;
+	DVBSubRegion *region;
+	DVBSubObjectDisplay *obj_disp;
+	DVBTextFragment *items = NULL;
+	size_t count = 0;
+	size_t cap = 0;
+	int seq = 0;
+	size_t total_len = 0;
+	char *out = NULL;
+	size_t pos = 0;
+
+	if (out_min_y)
+		*out_min_y = INT_MAX;
+
+	for (reg_disp = ctx->display_list; reg_disp; reg_disp = reg_disp->next)
+	{
+		region = get_region(ctx, reg_disp->region_id);
+		if (!region || !region->dirty)
+			continue;
+
+		for (obj_disp = region->display_list; obj_disp; obj_disp = obj_disp->region_list_next)
+		{
+			DVBSubObject *obj = get_object(ctx, obj_disp->object_id);
+			if (!obj || !obj->text || obj->text[0] == '\0')
+				continue;
+
+			if (count == cap)
+			{
+				size_t new_cap = cap ? cap * 2 : 8;
+				DVBTextFragment *tmp = (DVBTextFragment *)realloc(items, new_cap * sizeof(*items));
+				if (!tmp)
+				{
+					free(items);
+					fatal(EXIT_NOT_ENOUGH_MEMORY, "In dvbsub_collect_display_text: Out of memory.");
+				}
+				items = tmp;
+				cap = new_cap;
+			}
+
+			items[count].x = reg_disp->x_pos + obj_disp->x_pos;
+			items[count].y = reg_disp->y_pos + obj_disp->y_pos;
+			items[count].seq = seq++;
+			items[count].text = obj->text;
+			total_len += strlen(obj->text) + 1;
+			count++;
+		}
+	}
+
+	if (count == 0)
+		return NULL;
+
+	qsort(items, count, sizeof(*items), dvbsub_cmp_text_fragment);
+	if (out_min_y)
+		*out_min_y = items[0].y;
+
+	out = (char *)malloc(total_len + 1);
+	if (!out)
+	{
+		free(items);
+		fatal(EXIT_NOT_ENOUGH_MEMORY, "In dvbsub_collect_display_text: Out of memory.");
+	}
+
+	for (size_t i = 0; i < count; i++)
+	{
+		const char *frag = items[i].text;
+		size_t flen = strlen(frag);
+
+		if (i > 0 && pos > 0)
+		{
+			char prev_ch = out[pos - 1];
+			if (items[i].y != items[i - 1].y)
+			{
+				if (prev_ch != '\n')
+					out[pos++] = '\n';
+			}
+			else if (prev_ch != '\n' && prev_ch != ' ' && frag[0] != '\n' && frag[0] != ' ')
+			{
+				out[pos++] = ' ';
+			}
+		}
+
+		memcpy(out + pos, frag, flen);
+		pos += flen;
+	}
+	out[pos] = '\0';
+
+	free(items);
+	if (pos == 0)
+	{
+		free(out);
+		return NULL;
+	}
+	return out;
+}
+
+#ifdef ENABLE_OCR
+static char *dvbsub_join_text(char *first, char *second)
+{
+	size_t f_len = strlen(first);
+	size_t s_len = strlen(second);
+	char *merged = (char *)malloc(f_len + 1 + s_len + 1);
+	if (!merged)
+	{
+		free(first);
+		free(second);
+		fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_dvb_sub: Out of memory merging OCR and string text.");
+	}
+	memcpy(merged, first, f_len);
+	if (f_len > 0 && first[f_len - 1] != '\n')
+		merged[f_len++] = '\n';
+	memcpy(merged + f_len, second, s_len + 1);
+	free(first);
+	free(second);
+	return merged;
+}
+#endif
+
 /**
  * Write Subtitle in cc_subtitle structure in CC_BITMAP format
  * when OCR subsystem is present then it also write recognised text in
@@ -1549,6 +1852,11 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 	uint32_t *clut_table;
 	int offset_x = 0, offset_y = 0;
 	int x_pos = -1, y_pos = -1, width = 0, height = 0;
+	int has_pixels = 0;
+	int pixel_min_y = INT_MAX;
+	int char_min_y = INT_MAX;
+	DVBSubRegion *ocr_region = NULL;
+	char *char_text = NULL;
 
 	ctx = (DVBSubContext *)dec_ctx->private_data;
 
@@ -1566,20 +1874,39 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 	{
 		region = get_region(ctx, display->region_id);
 		if (region && region->dirty)
+		{
 			sub->nb_data++;
+			if (region->has_pixels)
+			{
+				has_pixels = 1;
+				if (!ocr_region)
+					ocr_region = region;
+			}
+		}
 	}
 	if (sub->nb_data <= 0)
 	{
 		return 0;
 	}
 
+	char_text = dvbsub_collect_display_text(ctx, &char_min_y);
+	if (!has_pixels && !char_text)
+	{
+		sub->nb_data = 0;
+		return 0;
+	}
+
 	rect = malloc(sizeof(struct cc_bitmap));
 	if (!rect)
 	{
+		free(char_text);
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_dvb_sub: Out of memory allocating rect.");
 	}
 	rect->data0 = NULL;
 	rect->data1 = NULL;
+#ifdef ENABLE_OCR
+	rect->ocr_text = NULL;
+#endif
 
 	sub->flags |= SUB_EOD_MARKER;
 	sub->got_output = 1;
@@ -1595,11 +1922,11 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 	{
 		region = get_region(ctx, display->region_id);
 
-		if (!region)
+		if (!region || !region->dirty || (has_pixels && !region->has_pixels))
 			continue;
 
-		if (!region->dirty)
-			continue;
+		if (has_pixels && display->y_pos < pixel_min_y)
+			pixel_min_y = display->y_pos;
 
 		if (x_pos == -1)
 		{
@@ -1659,6 +1986,7 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 			rect->data1 = malloc(1024);
 			if (!rect->data1)
 			{
+				free(char_text);
 				free(rect);
 				fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_dvb_sub: Out of memory allocating data1.");
 			}
@@ -1666,6 +1994,22 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 		memset(rect->data1, 0, 1024);
 		memcpy(rect->data1, clut_table, (1 << region->depth) * sizeof(uint32_t));
 		assert(((1 << region->depth) * sizeof(uint32_t)) <= 1024);
+	}
+
+	if (!has_pixels)
+	{
+		width = 1;
+		height = 1;
+	}
+	if (width <= 0 || height <= 0 || width > INT_MAX / height)
+	{
+		free(char_text);
+		free(rect->data1);
+		free(rect);
+		sub->data = NULL;
+		sub->nb_data = 0;
+		sub->got_output = 0;
+		return 0;
 	}
 
 	rect->x = x_pos + offset_x;
@@ -1680,6 +2024,7 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 	rect->data0 = (uint8_t *)malloc(width * height);
 	if (!rect->data0)
 	{
+		free(char_text);
 		free(rect->data1);
 		free(rect);
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_dvb_sub: Out of memory allocating data0 (%d * %d = %d bytes).", width, height, width * height);
@@ -1689,7 +2034,7 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 	for (display = ctx->display_list; display; display = display->next)
 	{
 		region = get_region(ctx, display->region_id);
-		if (!region)
+		if (!region || !region->dirty || !region->has_pixels || !region->pbuf)
 			continue;
 
 		int x_off = display->x_pos - x_pos;
@@ -1718,25 +2063,39 @@ static int write_dvb_sub(struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 
 	sub->nb_data = 1; // Set nb_data to 1 since we have merged the images into one image.
 
-	// Perform OCR
+	// Perform OCR for pixel objects, or attach decoded character-coded text directly
 #ifdef ENABLE_OCR
 	char *ocr_str = NULL;
 	// OCR must be initialized on the main (non-prev) decoder context before
 	// copying to prev, so that all copies share the same Tesseract instance.
 	// See dvbsub_handle_display_segment() where this is done.
-	if (ctx->ocr_ctx && region)
+	if (has_pixels && ctx->ocr_ctx && ocr_region)
 	{
-		int ret = ocr_rect(ctx->ocr_ctx, rect, &ocr_str, region->bgcolor, dec_ctx->ocr_quantmode);
-		if (ret >= 0)
-			rect->ocr_text = ocr_str;
-		else
-			rect->ocr_text = NULL;
-		dbg_print(CCX_DMT_DVB, "\nOCR Result: %s\n", rect->ocr_text ? rect->ocr_text : "NULL");
+		int ret = ocr_rect(ctx->ocr_ctx, rect, &ocr_str, ocr_region->bgcolor, dec_ctx->ocr_quantmode);
+		if (ret < 0 || (ocr_str && ocr_str[0] == '\0'))
+			freep(&ocr_str);
+	}
+	if (ocr_str && char_text)
+	{
+		rect->ocr_text = (char_min_y < pixel_min_y)
+				     ? dvbsub_join_text(char_text, ocr_str)
+				     : dvbsub_join_text(ocr_str, char_text);
+	}
+	else if (ocr_str)
+	{
+		rect->ocr_text = ocr_str;
+	}
+	else if (char_text)
+	{
+		rect->ocr_text = char_text;
 	}
 	else
 	{
 		rect->ocr_text = NULL;
 	}
+	dbg_print(CCX_DMT_DVB, "\nOCR Result: %s\n", rect->ocr_text ? rect->ocr_text : "NULL");
+#else
+	free(char_text);
 #endif
 	return 0;
 }
@@ -1835,8 +2194,21 @@ void dvbsub_handle_display_segment(struct encoder_ctx *enc_ctx,
 		DVBSubContext *dvb_main = (DVBSubContext *)dec_ctx->private_data;
 		if (!dvb_main->ocr_initialized)
 		{
-			dvb_main->ocr_ctx = init_ocr(dvb_main->lang_index);
-			dvb_main->ocr_initialized = 1;
+			int need_ocr = 0;
+			for (DVBSubRegionDisplay *disp = dvb_main->display_list; disp; disp = disp->next)
+			{
+				DVBSubRegion *reg = get_region(dvb_main, disp->region_id);
+				if (reg && reg->dirty && reg->has_pixels)
+				{
+					need_ocr = 1;
+					break;
+				}
+			}
+			if (need_ocr)
+			{
+				dvb_main->ocr_ctx = init_ocr(dvb_main->lang_index);
+				dvb_main->ocr_initialized = 1;
+			}
 		}
 	}
 #endif
