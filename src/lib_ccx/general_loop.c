@@ -1315,8 +1315,11 @@ int process_non_multiprogram_general_loop(struct lib_ccx_ctx *ctx,
 			{
 				// Use get_fts() which properly handles PTS jumps and maintains monotonic timing
 				(*dec_ctx)->dec_sub.prev->end_time = get_fts((*dec_ctx)->timing, (*dec_ctx)->current_field);
-				if ((*enc_ctx) != NULL)
-					encode_sub((*enc_ctx)->prev, (*dec_ctx)->dec_sub.prev);
+				if ((*enc_ctx) != NULL && encode_sub((*enc_ctx)->prev, (*dec_ctx)->dec_sub.prev) > 0)
+				{
+					*caps = 1;
+					ret = 1;
+				}
 				(*dec_ctx)->dec_sub.prev->got_output = 0;
 			}
 		}

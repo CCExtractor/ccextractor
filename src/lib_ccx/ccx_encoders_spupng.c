@@ -290,6 +290,7 @@ int save_spupng(const char *filename, uint8_t *bitmap, int w, int h,
 	if (!png_ptr)
 	{
 		ccx_common_logging.log_ftn("DVB:unable to create png write struct\n");
+		ret = -1;
 		goto end;
 	}
 	if (!(info_ptr = png_create_info_struct(png_ptr)))
@@ -493,7 +494,11 @@ int write_cc_bitmap_as_spupng(struct cc_subtitle *sub, struct encoder_ctx *conte
 	mapclut_paletee(palette, alpha, (uint32_t *)rect[0].data1, rect[0].nb_colors);
 
 	// Save PNG file first
-	save_spupng(filename, pbuf, width, height, palette, alpha, rect[0].nb_colors);
+	if (save_spupng(filename, pbuf, width, height, palette, alpha, rect[0].nb_colors) < 0)
+	{
+		ret = -1;
+		goto end;
+	}
 	freep(&pbuf);
 
 	// Write XML tag with calculated centered offsets
@@ -515,7 +520,10 @@ int write_cc_bitmap_as_spupng(struct cc_subtitle *sub, struct encoder_ctx *conte
 
 end:
 	if (wrote_opentag)
+	{
 		write_sputag_close(sp);
+		ret = ferror(sp->fpxml) ? -1 : 1;
+	}
 
 	for (i = 0, rect = sub->data; i < sub->nb_data; i++, rect++)
 	{
