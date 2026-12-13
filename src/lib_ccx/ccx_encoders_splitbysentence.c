@@ -45,7 +45,6 @@ struct sbs_context
 	LLONG time_from; // Used by the split-by-sentence code to know when the current block starts...
 	LLONG time_trim; // ... and ends
 	size_t capacity;
-
 };
 
 // DO NOT USE IT DIRECTLY!
