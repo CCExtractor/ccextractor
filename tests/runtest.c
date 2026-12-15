@@ -4,6 +4,7 @@
 #include "../src/lib_ccx/ccx_common_option.h"
 
 // TESTS:
+#include "ccx_encoders_mcc_suite.h"
 #include "ccx_encoders_splitbysentence_suite.h"
 
 struct ccx_s_options ccx_options;
@@ -17,6 +18,7 @@ int main(void)
 
 	s = ccx_encoders_splitbysentence_suite();
 	sr = srunner_create(s);
+	srunner_add_suite(sr, ccx_encoders_mcc_suite());
 	srunner_set_fork_status(sr, CK_NOFORK);
 
 	srunner_run_all(sr, CK_VERBOSE);
