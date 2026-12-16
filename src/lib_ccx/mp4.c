@@ -838,6 +838,7 @@ static int process_tx3g(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 	// But they won't be written to file until we get the next subtitle
 	// So that we can know its end time
 	dec_sub->type = CC_TEXT;
+	dec_sub->enc_type = CCX_ENC_UTF_8; // tx3g text is UTF-8
 	dec_sub->start_time = dec_ctx->timing->fts_now;
 	if (dec_sub->data != NULL)
 		free(dec_sub->data);

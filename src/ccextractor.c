@@ -418,9 +418,27 @@ int start_ccx()
 		curl_easy_cleanup(curl);
 	curl_global_cleanup();
 #endif
+	// Subtitles were found but not one line could be written in the requested
+	// output format, which is not a successful run.
+	int nothing_written = 0;
+	struct encoder_ctx *enc_ctx;
+	list_for_each_entry(enc_ctx, &ctx->enc_ctx_head, list, struct encoder_ctx)
+	{
+		if (enc_ctx->transcript_dropped_subs > 0 && enc_ctx->transcript_written_subs == 0)
+		{
+			nothing_written = 1;
+			break;
+		}
+	}
+
 	dinit_libraries(&ctx);
 
-	if (!ret)
+	if (nothing_written)
+	{
+		mprint("\nNo captions could be written in the requested output format.\n");
+		ret = 0;
+	}
+	else if (!ret)
 		mprint("\nNo captions were found in input.\n");
 
 	print_end_msg();
