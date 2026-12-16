@@ -237,13 +237,18 @@ int ccx_mp4_process_tx3g_packet(struct lib_ccx_ctx *ctx,
 	if (data_length < 2)
 		return -1;
 
+	/* These samples go straight to the encoder, so the --startat/--endat
+	   window is applied here, on the sample time as it is in the file. */
+	if (!ccx_sub_time_in_extraction_window(start_ms))
+		return -1;
+
 	unsigned int text_length = (data[0] << 8) | data[1];
 	if (text_length == 0 || text_length > data_length - 2)
 		return -1;
 
 	/* Set up subtitle for deferred encoding */
 	sub->type = CC_TEXT;
-	sub->start_time = start_ms;
+	sub->start_time = start_ms + ccx_options.subs_delay;
 	if (sub->data != NULL)
 		free(sub->data);
 	sub->data = malloc(text_length + 1);
@@ -273,7 +278,7 @@ void ccx_mp4_flush_tx3g(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub, long l
 
 	if (sub->data != NULL)
 	{
-		sub->end_time = end_ms;
+		sub->end_time = end_ms + ccx_options.subs_delay;
 		encode_sub(enc_ctx, sub);
 	}
 }
