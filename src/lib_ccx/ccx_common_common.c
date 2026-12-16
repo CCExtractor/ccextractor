@@ -1,4 +1,5 @@
 #include "ccx_common_common.h"
+#include "ccx_common_option.h"
 
 int cc608_parity_table[256];
 
@@ -115,4 +116,16 @@ void cc608_build_parity_table(int *parity_table)
 void build_parity_table(void)
 {
 	cc608_build_parity_table(cc608_parity_table);
+}
+
+/* True when a subtitle that starts at start_time (ms, before --delay is
+   applied) falls inside the --startat/--endat window. Both bounds are
+   inclusive, so a cue that starts exactly at --endat is kept. */
+int ccx_sub_time_in_extraction_window(LLONG start_time)
+{
+	if (ccx_options.extraction_start.set && start_time < ccx_options.extraction_start.time_in_ms)
+		return 0;
+	if (ccx_options.extraction_end.set && start_time > ccx_options.extraction_end.time_in_ms)
+		return 0;
+	return 1;
 }
