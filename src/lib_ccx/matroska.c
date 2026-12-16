@@ -1769,10 +1769,27 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 	if (track->header != NULL)
 		write_wrapped(desc, track->header, strlen(track->header));
 
+	int next = 0; // first cue after the current group of cues that start together
 	for (int i = 0; i < track->sentence_count; i++)
 	{
 		struct matroska_sub_sentence *sentence = track->sentences[i];
 		mkv_ctx->sentence_count++;
+
+		// A cue ends no later than just before the next cue, but cues that start
+		// together are shown together, so they don't cut each other short.
+		if (next <= i)
+		{
+			next = i + 1;
+			while (next < track->sentence_count && track->sentences[next]->time_start == sentence->time_start)
+			{
+				next++;
+			}
+		}
+		ULLONG time_end = sentence->time_end;
+		if (next < track->sentence_count)
+		{
+			time_end = MIN(time_end, track->sentences[next]->time_start - 1);
+		}
 
 		if (track->codec_id == MATROSKA_TRACK_SUBTITLE_CODEC_ID_WEBVTT)
 		{
@@ -1809,9 +1826,6 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 			if (timestamp_start == NULL)
 				fatal(EXIT_NOT_ENOUGH_MEMORY, "In save_sub_track: Out of memory.");
 			timestamp_to_vtttime(sentence->time_start, timestamp_start);
-			ULLONG time_end = sentence->time_end;
-			if (i + 1 < track->sentence_count)
-				time_end = MIN(time_end, track->sentences[i + 1]->time_start - 1);
 			char *timestamp_end = malloc(sizeof(char) * 80);
 			if (timestamp_end == NULL)
 				fatal(EXIT_NOT_ENOUGH_MEMORY, "In save_sub_track: Out of memory.");
@@ -1848,9 +1862,6 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 			if (timestamp_start == NULL)
 				fatal(EXIT_NOT_ENOUGH_MEMORY, "In save_sub_track: Out of memory.");
 			timestamp_to_srttime(sentence->time_start, timestamp_start);
-			ULLONG time_end = sentence->time_end;
-			if (i + 1 < track->sentence_count)
-				time_end = MIN(time_end, track->sentences[i + 1]->time_start - 1);
 			char *timestamp_end = malloc(sizeof(char) * 80);
 			if (timestamp_end == NULL)
 				fatal(EXIT_NOT_ENOUGH_MEMORY, "In save_sub_track: Out of memory.");
@@ -1882,9 +1893,6 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 		else if (track->codec_id == MATROSKA_TRACK_SUBTITLE_CODEC_ID_ASS || track->codec_id == MATROSKA_TRACK_SUBTITLE_CODEC_ID_SSA)
 		{
 			char *timestamp_start = generate_timestamp_ass_ssa(sentence->time_start);
-			ULLONG time_end = sentence->time_end;
-			if (i + 1 < track->sentence_count)
-				time_end = MIN(time_end, track->sentences[i + 1]->time_start - 1);
 			char *timestamp_end = generate_timestamp_ass_ssa(time_end);
 
 			write_wrapped(desc, "Dialogue: Marked=0,", strlen("Dialogue: Marked=0,"));
