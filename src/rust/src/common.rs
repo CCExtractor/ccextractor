@@ -317,25 +317,35 @@ pub unsafe fn copy_to_rust(ccx_s_options: *const ccx_s_options) -> Options {
         nofontcolor: (*ccx_s_options).nofontcolor != 0,
         nohtmlescape: (*ccx_s_options).nohtmlescape != 0,
         notypesetting: (*ccx_s_options).notypesetting != 0,
-        // Handle extraction_start and extraction_end
-        extraction_start: Some(
-            Timestamp::from_hms_millis(
-                (*ccx_s_options).extraction_start.hh as u8,
-                (*ccx_s_options).extraction_start.mm as u8,
-                (*ccx_s_options).extraction_start.ss as u8,
-                0,
+        // Handle extraction_start and extraction_end. An unset bound has to stay
+        // unset through the round trip, otherwise --startat/--endat read as a
+        // bound at 0 for the C code that looks at ccx_options after this.
+        extraction_start: if (*ccx_s_options).extraction_start.set != 0 {
+            Some(
+                Timestamp::from_hms_millis(
+                    (*ccx_s_options).extraction_start.hh as u8,
+                    (*ccx_s_options).extraction_start.mm as u8,
+                    (*ccx_s_options).extraction_start.ss as u8,
+                    0,
+                )
+                .expect("Invalid extraction start time"),
             )
-            .expect("Invalid extraction start time"),
-        ),
-        extraction_end: Some(
-            Timestamp::from_hms_millis(
-                (*ccx_s_options).extraction_end.hh as u8,
-                (*ccx_s_options).extraction_end.mm as u8,
-                (*ccx_s_options).extraction_end.ss as u8,
-                0,
+        } else {
+            None
+        },
+        extraction_end: if (*ccx_s_options).extraction_end.set != 0 {
+            Some(
+                Timestamp::from_hms_millis(
+                    (*ccx_s_options).extraction_end.hh as u8,
+                    (*ccx_s_options).extraction_end.mm as u8,
+                    (*ccx_s_options).extraction_end.ss as u8,
+                    0,
+                )
+                .expect("Invalid extraction end time"),
             )
-            .expect("Invalid extraction end time"),
-        ),
+        } else {
+            None
+        },
         print_file_reports: (*ccx_s_options).print_file_reports != 0,
         report_format: None,
         // Handle settings_608 and settings_dtvcc - assuming FromCType trait is implemented for these
