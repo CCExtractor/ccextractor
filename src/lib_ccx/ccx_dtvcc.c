@@ -116,7 +116,8 @@ dtvcc_ctx *dtvcc_init(struct ccx_decoder_dtvcc_settings *opts)
 
 		dtvcc_service_decoder *decoder = &ctx->decoders[i];
 		decoder->cc_count = 0;
-		decoder->tv = (dtvcc_tv_screen *)malloc(sizeof(dtvcc_tv_screen));
+		// Zeroed like the Rust decoder: the SCC writer reads old_cc_time_end before setting it
+		decoder->tv = (dtvcc_tv_screen *)calloc(1, sizeof(dtvcc_tv_screen));
 		if (!decoder->tv)
 			ccx_common_logging.fatal_ftn(EXIT_NOT_ENOUGH_MEMORY, "dtvcc_init");
 		decoder->tv->service_number = i + 1;
