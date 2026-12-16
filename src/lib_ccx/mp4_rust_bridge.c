@@ -274,7 +274,10 @@ void ccx_mp4_flush_tx3g(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub, long l
 	if (sub->data != NULL)
 	{
 		sub->end_time = end_ms;
-		encode_sub(enc_ctx, sub);
+		if (apply_extraction_options_to_text(ctx, sub))
+		{
+			encode_sub(enc_ctx, sub);
+		}
 	}
 }
 
