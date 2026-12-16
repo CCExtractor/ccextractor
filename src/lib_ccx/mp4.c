@@ -811,12 +811,18 @@ static int process_tx3g(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 	// Always encode the previous subtitle, no matter the current one is valid or not
 	if (has_previous_sub)
 	{
-		dec_sub->end_time = dec_ctx->timing->fts_now;
+		dec_sub->end_time = dec_ctx->timing->fts_now + ccx_options.subs_delay;
 		encode_sub(enc_ctx, dec_sub); // encode the previous subtitle
 		has_previous_sub = 0;
 	}
 	if (encode_last_only)
 		return 0; // Caller in this case doesn't care about the value
+
+	// tx3g samples go straight to the encoder, so the --startat/--endat
+	// window has to be applied here. It is matched against the sample time
+	// as it is in the file, before --delay shifts it.
+	if (!ccx_sub_time_in_extraction_window(dec_ctx->timing->fts_now))
+		return -1;
 
 	unsigned int atom_length = RB16(data);
 	data += 2;
@@ -838,7 +844,7 @@ static int process_tx3g(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 	// But they won't be written to file until we get the next subtitle
 	// So that we can know its end time
 	dec_sub->type = CC_TEXT;
-	dec_sub->start_time = dec_ctx->timing->fts_now;
+	dec_sub->start_time = dec_ctx->timing->fts_now + ccx_options.subs_delay;
 	if (dec_sub->data != NULL)
 		free(dec_sub->data);
 	dec_sub->data = malloc(atom_length + 1);
