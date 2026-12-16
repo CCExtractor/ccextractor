@@ -1407,7 +1407,9 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 	if (basename != NULL)
 	{
 		enc_ctx->out->filename = create_outfilename(basename, suffix, ext);
-		enc_ctx->out->fh = open(enc_ctx->out->filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
+		// Like init_write(): with --append, add to an existing file instead of replacing it
+		int open_mode = enc_ctx->out->append_mode ? O_APPEND : O_TRUNC;
+		enc_ctx->out->fh = open(enc_ctx->out->filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
 		free(basename);
 	}
 
