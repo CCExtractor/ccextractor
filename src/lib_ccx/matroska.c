@@ -2092,6 +2092,13 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	int hevc_track_found = mkv_ctx->hevc_track_number > -1;
 	int mpeg2_track_found = mkv_ctx->mpeg2_track_number > -1;
 	int got_output = mkv_ctx->dec_sub.got_output;
+	// The last MPEG-2 caption can still be written after this returns (the decoders are flushed when
+	// they are closed), so count caption data seen, like general_loop() does, not just the track
+	int mpeg2_captions_seen = 0;
+	if (mpeg2_track_found)
+	{
+		mpeg2_captions_seen = update_decoder_list(mkv_ctx->ctx)->saw_caption_block;
+	}
 
 	matroska_free_all(mkv_ctx);
 
@@ -2109,7 +2116,9 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	else
 		mprint("Found no AVC/HEVC/MPEG2 track. ");
 
-	if (got_output || mpeg2_track_found)
+	if (got_output || mpeg2_captions_seen)
+	{
 		return 1;
+	}
 	return sentence_count;
 }
