@@ -812,7 +812,10 @@ static int process_tx3g(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 	if (has_previous_sub)
 	{
 		dec_sub->end_time = dec_ctx->timing->fts_now;
-		encode_sub(enc_ctx, dec_sub); // encode the previous subtitle
+		if (apply_extraction_options_to_text(ctx, dec_sub))
+		{
+			encode_sub(enc_ctx, dec_sub); // encode the previous subtitle
+		}
 		has_previous_sub = 0;
 	}
 	if (encode_last_only)
