@@ -265,6 +265,8 @@ int write_cc_bitmap_as_libcurl(struct cc_subtitle *sub, struct encoder_ctx *cont
 
 void write_spumux_header(struct encoder_ctx *ctx, struct ccx_s_write *out);
 void write_spumux_footer(struct ccx_s_write *out);
+int spumux_is_empty(struct ccx_s_write *out);
+void close_spumux_without_footer(struct ccx_s_write *out);
 
 // WebVTT header writer (issue #1743 - ensures header is written even for empty files)
 void write_webvtt_header(struct encoder_ctx *context);
