@@ -9,7 +9,8 @@ use crate::bindings::*;
 use crate::{ccx_options, ccxr_parse_parameters, tlt_config};
 
 /// `ccxr_parse_parameters` writes to global C state, so these tests must not run concurrently.
-static PARSE_LOCK: Mutex<()> = Mutex::new(());
+/// Other tests that change `ccx_options` take this lock too.
+pub(crate) static PARSE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Value of `CCX_DMT_DECODER_608` in ccx_common_constants.h
 const CCX_DMT_DECODER_608: i64 = 0x10;

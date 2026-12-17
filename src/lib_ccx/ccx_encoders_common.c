@@ -1499,7 +1499,10 @@ struct ccx_s_write *get_teletext_output(struct encoder_ctx *ctx, uint16_t telete
 
 	// Open the file
 	new_out->filename = filename;
-	new_out->fh = open(filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
+	// Like init_write(): with --append, add to an existing file instead of replacing it
+	new_out->append_mode = ccx_options.enc_cfg.append_mode;
+	int open_mode = new_out->append_mode ? O_APPEND : O_TRUNC;
+	new_out->fh = open(filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
 	if (new_out->fh == -1)
 	{
 		mprint("Error: Failed to open output file %s: %s\n", filename, strerror(errno));

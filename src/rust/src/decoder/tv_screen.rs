@@ -8,7 +8,10 @@ use std::cmp::Ordering;
 use std::os::unix::prelude::IntoRawFd;
 #[cfg(windows)]
 use std::os::windows::io::IntoRawHandle;
-use std::{ffi::CStr, fs::File};
+use std::{
+    ffi::CStr,
+    fs::{File, OpenOptions},
+};
 
 #[cfg(windows)]
 use crate::bindings::_get_osfhandle;
@@ -18,12 +21,27 @@ use super::timing::{get_scc_time_str, get_time_str};
 use super::{CCX_DTVCC_SCREENGRID_COLUMNS, CCX_DTVCC_SCREENGRID_ROWS};
 use crate::{
     bindings::*,
-    current_fps,
+    ccx_options, current_fps,
     utils::{is_false, is_true},
 };
 use encoding_rs::Encoding;
 
 use log::{debug, warn};
+
+/// Open the output file of a CEA-708 service.
+///
+/// Like the main output file (`init_write()`), `--append` adds to an
+/// existing file instead of replacing it.
+fn open_output_file(filename: &str, append: bool) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.truncate(true);
+    }
+    options.open(filename)
+}
 
 impl dtvcc_tv_screen {
     /// Clear all text from TV screen
@@ -76,7 +94,10 @@ impl dtvcc_tv_screen {
                     .map_err(|err| err.to_string())
             }?;
             debug!("dtvcc_writer_output: creating {filename}");
-            let file = File::create(filename).map_err(|err| format!("{}: {}", filename, err))?;
+            let file = open_output_file(filename, unsafe {
+                is_true(ccx_options.enc_cfg.append_mode)
+            })
+            .map_err(|err| format!("{}: {}", filename, err))?;
             writer.writer_ctx.fd = file.into_raw_fd();
 
             if is_false(writer.no_bom) {
@@ -111,8 +132,10 @@ impl dtvcc_tv_screen {
                         .map_err(|err| err.to_string())
                 }?;
                 debug!("dtvcc_writer_output: creating {}", filename);
-                let file =
-                    File::create(filename).map_err(|err| format!("{}: {}", filename, err))?;
+                let file = open_output_file(filename, unsafe {
+                    is_true(ccx_options.enc_cfg.append_mode)
+                })
+                .map_err(|err| format!("{}: {}", filename, err))?;
                 writer.writer_ctx.fhandle = file.into_raw_handle();
 
                 if is_false(writer.no_bom) {
@@ -1026,5 +1049,104 @@ mod test {
             .expect_err("creating a file over a directory must fail");
         assert!(err.contains(&path), "error should name the file: {}", err);
         assert_eq!(writer_ctx.fd, -1);
+    }
+
+    #[test]
+    fn test_open_output_file_append_and_truncate() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("out.p1.svc01.srt");
+        let path = path.to_str().unwrap();
+
+        // --append on a file that doesn't exist yet creates it
+        open_output_file(path, true)
+            .unwrap()
+            .write_all(b"EXISTING LINE\n")
+            .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"EXISTING LINE\n");
+
+        // --append keeps what is already there and writes after it
+        open_output_file(path, true)
+            .unwrap()
+            .write_all(b"new caption\n")
+            .unwrap();
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            b"EXISTING LINE\nnew caption\n"
+        );
+
+        // Without --append the file is replaced, as before
+        open_output_file(path, false)
+            .unwrap()
+            .write_all(b"fresh\n")
+            .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"fresh\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_writer_output_appends_with_append_mode() {
+        // With --append, the per-service file keeps what is already in it
+        // and the captions are written after it (issue #2567).
+        use std::ffi::CString;
+        use std::os::unix::io::FromRawFd;
+
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.time_ms_show = 1500;
+        screen.time_ms_hide = 2500;
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+        screen.cc_count = 1;
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        writer_ctx.cd = (-1_isize) as iconv_t;
+        let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+
+        let dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let path = dir.path().join("w.p1.svc01.srt");
+        std::fs::write(&path, b"EXISTING LINE\n").unwrap();
+        let filename = CString::new(path.to_str().unwrap()).unwrap();
+        writer_ctx.fd = -1;
+        writer_ctx.filename = filename.as_ptr() as *mut _;
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            0,
+            ccx_output_format::CCX_OF_SRT,
+            &mut writer_ctx,
+            1, // no font tags, the pen colors here are zeroed
+            &transcript_settings,
+            1, // no BOM
+            b"\r\n",
+        );
+
+        // ccx_options is shared with the command line tests, which reset it
+        // under this lock.
+        let result = {
+            let _guard = crate::cli_tests::PARSE_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            unsafe { ccx_options.enc_cfg.append_mode = 1 };
+            let result = screen.writer_output(&mut writer);
+            unsafe { ccx_options.enc_cfg.append_mode = 0 };
+            result
+        };
+        result.expect("writer_output should succeed");
+        assert!(writer_ctx.fd >= 0);
+        // Close the fd the writer opened
+        drop(unsafe { File::from_raw_fd(writer_ctx.fd) });
+
+        let output = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            output.starts_with("EXISTING LINE\n"),
+            "existing content must be kept: {:?}",
+            output
+        );
+        let rest = &output["EXISTING LINE\n".len()..];
+        assert!(
+            rest == "1\r\n00:00:01,500 --> 00:00:02,500\r\nA\r\n\r\n",
+            "captions must follow the existing content: {:?}",
+            output
+        );
     }
 }
