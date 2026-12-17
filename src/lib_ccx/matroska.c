@@ -1368,22 +1368,17 @@ char *generate_filename_from_track(struct matroska_ctx *mkv_ctx, struct matroska
 	return buf;
 }
 
+/* An ASS/SSA block holds "ReadOrder, Layer, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+   (Marked in place of Layer for SSA). Return a copy of it without the ReadOrder field. */
 char *ass_ssa_sentence_erase_read_order(char *text)
 {
-	// crop text after second ','
-	int cnt = 0;
-	int index = 0;
-	while (cnt < 2)
-	{
-		if (text[index] == ',')
-			cnt++;
-		index++;
-	}
-	size_t len = strlen(text) - index;
+	char *comma = strchr(text, ',');
+	char *rest = comma != NULL ? comma + 1 : text + strlen(text);
+	size_t len = strlen(rest);
 	char *buf = malloc(sizeof(char) * (len + 1));
 	if (buf == NULL)
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In ass_ssa_sentence_erase_read_order: Out of memory.");
-	memcpy(buf, &text[index], len);
+	memcpy(buf, rest, len);
 	buf[len] = '\0';
 	return buf;
 }
@@ -1887,13 +1882,26 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 				time_end = MIN(time_end, track->sentences[i + 1]->time_start - 1);
 			char *timestamp_end = generate_timestamp_ass_ssa(time_end);
 
-			write_wrapped(desc, "Dialogue: Marked=0,", strlen("Dialogue: Marked=0,"));
+			char *text = ass_ssa_sentence_erase_read_order(sentence->text);
+			char *text_to_free = text; // Save original pointer for freeing
+			// The first field left is Layer (ASS) or Marked (SSA); it goes before the times.
+			// SSA writes it as "Marked=0", but muxers like ffmpeg store only the number.
+			size_t layer_len = strcspn(text, ",");
+			write_wrapped(desc, "Dialogue: ", strlen("Dialogue: "));
+			if (track->codec_id == MATROSKA_TRACK_SUBTITLE_CODEC_ID_SSA && strncmp(text, "Marked=", strlen("Marked=")) != 0)
+				write_wrapped(desc, "Marked=", strlen("Marked="));
+			if (layer_len == 0)
+				write_wrapped(desc, "0", 1); // an empty field: 0, as before
+			else
+				write_wrapped(desc, text, layer_len);
+			write_wrapped(desc, ",", 1);
+			text += layer_len;
+			if (*text == ',')
+				text++;
 			write_wrapped(desc, timestamp_start, strlen(timestamp_start));
 			write_wrapped(desc, ",", 1);
 			write_wrapped(desc, timestamp_end, strlen(timestamp_end));
 			write_wrapped(desc, ",", 1);
-			char *text = ass_ssa_sentence_erase_read_order(sentence->text);
-			char *text_to_free = text; // Save original pointer for freeing
 			while ((text[0] == '\\') && (text[1] == 'n' || text[1] == 'N'))
 				text += 2;
 			write_wrapped(desc, text, strlen(text));
