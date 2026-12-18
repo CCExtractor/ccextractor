@@ -782,7 +782,12 @@ pub unsafe extern "C" fn ccxr_parse_parameters(argc: c_int, argv: *mut *mut c_ch
                     return ExitCause::WithHelp.exit_code();
                 }
                 ErrorKind::DisplayVersion => {
-                    version(*argv);
+                    // argv[0] is just "ccextractor" when run from PATH, so hash the
+                    // binary the OS actually loaded.
+                    let exe = std::env::current_exe().ok().and_then(|p| {
+                        std::ffi::CString::new(p.to_string_lossy().into_owned()).ok()
+                    });
+                    version(exe.as_ref().map_or(*argv as *const c_char, |p| p.as_ptr()));
                     return ExitCause::WithHelp.exit_code();
                 }
                 ErrorKind::UnknownArgument => {
