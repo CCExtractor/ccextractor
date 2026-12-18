@@ -1,4 +1,5 @@
 use crate::bindings::*;
+use crate::ccx_options;
 
 use lib_ccxr::net::c_functions::*;
 use std::ffi::CStr;
@@ -248,7 +249,10 @@ pub unsafe extern "C" fn ccxr_start_udp_srv(
     // c_uint to u16 - truncate if too large
     let port = port as u16;
 
-    start_udp_srv(src, addr, port);
+    // With --stream N, wake up every second so the N-second no-data timeout can expire.
+    let read_timeout = (ccx_options.live_stream > 0).then(|| std::time::Duration::from_secs(1));
+
+    start_udp_srv(src, addr, port, read_timeout);
 
     1
 }

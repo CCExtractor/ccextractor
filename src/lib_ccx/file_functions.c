@@ -425,6 +425,15 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 					break;
 				if (i == -1)
 					fatal(EXIT_READ_ERROR, "Error reading input stream!\n");
+				if (i == 0 && ccx_options.input_source == CCX_DS_NETWORK && seconds)
+				{
+					/* --stream N on UDP: the read already waited up to a second for data. Read
+					   again until N seconds pass without any; sleeping here instead would let a
+					   busy stream overflow the socket buffer once data comes back. */
+					if (time(NULL) <= seconds + ccx_options.live_stream)
+						continue;
+					ccx_options.live_stream = 0;
+				}
 				if (i == 0)
 				{
 					/* If live stream, don't try to switch - acknowledge eof here as it won't
@@ -451,6 +460,8 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 						continue;
 					}
 				}
+				else if (ccx_options.input_source == CCX_DS_NETWORK && seconds)
+					time(&seconds); // Data arrived: restart the --stream N countdown
 				ctx->filebuffer_pos = keep;
 				ctx->bytesinbuffer = (int)i + keep;
 				ready = i;
