@@ -742,10 +742,22 @@ static long bswap32(long v)
 	return swapped;
 }
 
+// The CEA-708 decoder writes its services through the encoder linked to it
+// (general_loop.c and mp4.c link it the same way).
+static void mkv_link_dtvcc_encoder(struct lib_cc_decode *dec_ctx, struct encoder_ctx *enc_ctx)
+{
+#ifndef DISABLE_RUST
+	ccxr_dtvcc_set_encoder(dec_ctx->dtvcc_rust, enc_ctx);
+#else
+	dec_ctx->dtvcc->encoder = (void *)enc_ctx;
+#endif
+}
+
 int process_mpeg2_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_frame frame)
 {
 	struct lib_cc_decode *dec_ctx = update_decoder_list(mkv_ctx->ctx);
 	struct encoder_ctx *enc_ctx = update_encoder_list(mkv_ctx->ctx);
+	mkv_link_dtvcc_encoder(dec_ctx, enc_ctx);
 	// Set timing from frame timestamp
 	set_current_pts(dec_ctx->timing, frame.FTS * (MPEG_CLOCK_FREQ / 1000));
 	set_fts(dec_ctx->timing);
@@ -761,6 +773,7 @@ int process_avc_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_fram
 	uint32_t i;
 	struct lib_cc_decode *dec_ctx = update_decoder_list(mkv_ctx->ctx);
 	struct encoder_ctx *enc_ctx = update_encoder_list(mkv_ctx->ctx);
+	mkv_link_dtvcc_encoder(dec_ctx, enc_ctx);
 
 	// Delete
 	// Inspired by set_fts(struct ccx_common_timing_ctx *ctx)
@@ -804,6 +817,7 @@ int process_hevc_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_fra
 	uint32_t i;
 	struct lib_cc_decode *dec_ctx = update_decoder_list(mkv_ctx->ctx);
 	struct encoder_ctx *enc_ctx = update_encoder_list(mkv_ctx->ctx);
+	mkv_link_dtvcc_encoder(dec_ctx, enc_ctx);
 
 	// Set timing
 	set_current_pts(dec_ctx->timing, frame.FTS * (MPEG_CLOCK_FREQ / 1000));
@@ -2092,6 +2106,11 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	int hevc_track_found = mkv_ctx->hevc_track_number > -1;
 	int mpeg2_track_found = mkv_ctx->mpeg2_track_number > -1;
 	int got_output = mkv_ctx->dec_sub.got_output;
+	// CEA-708 captions are written by the 708 decoder, not through dec_sub.
+	// get_encoder_by_pn() never creates an encoder, so no new output file is opened.
+	struct encoder_ctx *enc_ctx = get_encoder_by_pn(ctx, 0);
+	if (enc_ctx && enc_ctx->cea_708_counter)
+		got_output = 1;
 
 	matroska_free_all(mkv_ctx);
 
