@@ -184,24 +184,24 @@ pub struct Args {
     pub src: Option<String>,
     /// Sends data in BIN format to the server
     /// according to the CCExtractor's protocol over
-    /// TCP. For IPv6 use [address] instead
-    #[arg(long, value_name="port", verbatim_doc_comment, help_heading=NETWORK_SUPPORT, value_parser=parse_sendto)]
+    /// TCP. For IPv6 use [address]:port
+    #[arg(long, value_name="host[:port]", verbatim_doc_comment, help_heading=NETWORK_SUPPORT, value_parser=parse_sendto)]
     pub sendto: Option<String>,
     /// Port for --sendto when the address does not include one
     #[arg(long, value_name="port", verbatim_doc_comment, help_heading=NETWORK_SUPPORT)]
     pub sendto_port: Option<u16>,
-    /// Reads the input da`ta in BIN format according to
+    /// Reads the input data in BIN format according to
     /// CCExtractor's protocol, listening specified port on the
     /// local host
     #[arg(long, value_name="port", verbatim_doc_comment, help_heading=NETWORK_SUPPORT)]
     pub tcp: Option<u16>,
     /// Sets server password for new connections to
     /// tcp server
-    #[arg(long, alias="tcppassword", value_name="port", verbatim_doc_comment, help_heading=NETWORK_SUPPORT)]
+    #[arg(long, alias="tcppassword", value_name="password", verbatim_doc_comment, help_heading=NETWORK_SUPPORT)]
     pub tcp_password: Option<String>,
     /// Sends to the server short description about
     /// captions e.g. channel name or file name
-    #[arg(long, alias="tcpdesc", value_name="port", verbatim_doc_comment, help_heading=NETWORK_SUPPORT)]
+    #[arg(long, alias="tcpdesc", value_name="description", verbatim_doc_comment, help_heading=NETWORK_SUPPORT)]
     pub tcp_description: Option<String>,
     /// Values: 1 = Output Field 1
     ///         2 = Output Field 2
