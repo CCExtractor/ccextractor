@@ -232,6 +232,8 @@ void params_dump(struct lib_ccx_ctx *ctx);
 void print_file_report(struct lib_ccx_ctx *ctx);
 
 // output.c
+long long output_file_size(struct ccx_s_write *wb);
+void close_output_file(struct ccx_s_write *wb);
 void dinit_write(struct ccx_s_write *wb);
 int temporarily_open_output(struct ccx_s_write *wb);
 int temporarily_close_output(struct ccx_s_write *wb);
