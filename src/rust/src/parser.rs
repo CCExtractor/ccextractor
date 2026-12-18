@@ -1392,7 +1392,7 @@ impl OptionsExt for Options {
             // clap already validated the address (parse_sendto).
             if let Ok((srv_addr, srv_port)) = args::split_sendto_address(addr) {
                 self.srv_addr = Some(srv_addr);
-                self.srv_port = srv_port;
+                self.srv_port = srv_port.or(args.sendto_port);
             }
         }
         if let Some(ref tcp) = args.tcp {
@@ -2517,6 +2517,27 @@ pub mod tests {
             let (options, _) = parse_args(&["--sendto", value]);
             assert_eq!(options.srv_addr.as_deref(), Some(addr), "--sendto {value}");
             assert_eq!(options.srv_port, port, "--sendto {value}");
+        }
+    }
+
+    #[test]
+    fn test_sendto_port() {
+        for (args, port) in [
+            (
+                &["--sendto", "127.0.0.1", "--sendto-port", "3000"][..],
+                Some(3000),
+            ),
+            (
+                &["--sendto", "[::1]", "--sendto-port", "3000"][..],
+                Some(3000),
+            ),
+            (
+                &["--sendto", "127.0.0.1:2048", "--sendto-port", "3000"][..],
+                Some(2048),
+            ),
+        ] {
+            let (options, _) = parse_args(args);
+            assert_eq!(options.srv_port, port, "{args:?}");
         }
     }
 

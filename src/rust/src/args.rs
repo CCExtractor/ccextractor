@@ -187,7 +187,7 @@ pub struct Args {
     /// TCP. For IPv6 use [address] instead
     #[arg(long, value_name="port", verbatim_doc_comment, help_heading=NETWORK_SUPPORT, value_parser=parse_sendto)]
     pub sendto: Option<String>,
-    /// Specfies optional port for sendto
+    /// Port for --sendto when the address does not include one
     #[arg(long, value_name="port", verbatim_doc_comment, help_heading=NETWORK_SUPPORT)]
     pub sendto_port: Option<u16>,
     /// Reads the input da`ta in BIN format according to

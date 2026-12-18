@@ -211,6 +211,14 @@ fn cases() -> Vec<Case> {
                 && c_string(o.tcpport).as_deref() == Some("7311")
                 && o.demux_cfg.auto_stream == ccx_stream_mode_enum_CCX_SM_RCWT as _
         }),
+        case(
+            &[&["--sendto", "127.0.0.1", "--sendto-port", "3000"]],
+            |o, _| {
+                o.send_to_srv != 0
+                    && c_string(o.srv_addr).as_deref() == Some("127.0.0.1")
+                    && c_string(o.srv_port).as_deref() == Some("3000")
+            },
+        ),
     ]
 }
 
@@ -287,8 +295,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "segmentonkeyonly",
     // Network support
     "src",
-    "sendto",
-    "sendto-port",
     "tcp-password",
     "tcp-description",
     // Options that affect what will be processed
