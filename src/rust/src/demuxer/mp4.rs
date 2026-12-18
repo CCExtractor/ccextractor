@@ -546,6 +546,17 @@ pub unsafe fn processmp4_rust(ctx: *mut lib_ccx_ctx, path: &CStr, sub: *mut cc_s
 
     (*ctx).freport.mp4_cc_track_cnt = cc_count as u32;
 
+    // Captions carried in the video (H.264/HEVC SEI) never set mp4_ret above;
+    // count them the way general_loop does.
+    let dec_ctx = update_decoder_list(ctx);
+    if mp4_ret == 0
+        && ((*enc_ctx).srt_counter > 0
+            || (*enc_ctx).cea_708_counter > 0
+            || (*dec_ctx).saw_caption_block != 0)
+    {
+        mp4_ret = 1;
+    }
+
     mp4_ret
 }
 
