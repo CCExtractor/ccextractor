@@ -7,6 +7,7 @@
 #include <assert.h>
 #include "dvb_subtitle_decoder.h"
 #include "vobsub_decoder.h"
+#include "zlib.h"
 
 void skip_bytes(FILE *file, ULLONG n)
 {
@@ -102,10 +103,12 @@ char *read_vint_block_signed(FILE *file)
 ULLONG read_vint_block_int(FILE *file)
 {
 	ULLONG len = read_vint_length(file);
+	if (len == 0)
+		return 0;
 	UBYTE *s = read_byte_block(file, len);
 
 	ULLONG res = 0;
-	for (int i = 0; i < len; i++)
+	for (ULLONG i = 0; i < len; i++)
 	{
 		res <<= 8;
 		res += s[i];
@@ -312,6 +315,295 @@ char *generate_timestamp_ass_ssa(ULLONG milliseconds)
 	return buf;
 }
 
+static void parse_content_compression(FILE *file, struct matroska_content_encoding *enc)
+{
+	ULLONG len = read_vint_length(file);
+	ULLONG pos = get_current_byte(file);
+
+	uint32_t code = 0;
+	int code_len = 0;
+	while (1)
+	{
+		ULLONG cur = get_current_byte(file);
+		if (cur < pos || cur - pos >= len)
+			break;
+		code <<= 8;
+		code += mkv_read_byte(file);
+		if (feof(file))
+			break;
+		code_len++;
+
+		switch (code)
+		{
+			case MATROSKA_SEGMENT_TRACK_CONTENT_COMP_ALGO:
+				enc->algo = read_vint_block_int(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_SEGMENT_TRACK_CONTENT_COMP_SETTINGS:
+				read_vint_block_skip(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_VOID:
+			case MATROSKA_CRC32:
+				read_vint_block_skip(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			default:
+				if (code_len == MATROSKA_MAX_ID_LENGTH)
+				{
+					read_vint_block_skip(file);
+					code = 0;
+					code_len = 0;
+				}
+				break;
+		}
+	}
+}
+
+static void parse_content_encoding(FILE *file, struct matroska_content_encoding *enc)
+{
+	ULLONG len = read_vint_length(file);
+	ULLONG pos = get_current_byte(file);
+
+	enc->order = 0;
+	enc->scope = MATROSKA_CONTENT_ENCODING_SCOPE_FRAME;
+	enc->type = MATROSKA_CONTENT_ENCODING_TYPE_COMPRESSION;
+	enc->algo = MATROSKA_CONTENT_COMP_ALGO_ZLIB;
+
+	uint32_t code = 0;
+	int code_len = 0;
+	while (1)
+	{
+		ULLONG cur = get_current_byte(file);
+		if (cur < pos || cur - pos >= len)
+			break;
+		code <<= 8;
+		code += mkv_read_byte(file);
+		if (feof(file))
+			break;
+		code_len++;
+
+		switch (code)
+		{
+			case MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING_ORDER:
+				enc->order = read_vint_block_int(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING_SCOPE:
+				enc->scope = read_vint_block_int(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING_TYPE:
+				enc->type = read_vint_block_int(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_SEGMENT_TRACK_CONTENT_COMPRESSION:
+				parse_content_compression(file, enc);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_SEGMENT_TRACK_CONTENT_ENCRYPTION:
+				enc->type = MATROSKA_CONTENT_ENCODING_TYPE_ENCRYPTION;
+				read_vint_block_skip(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_VOID:
+			case MATROSKA_CRC32:
+				read_vint_block_skip(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			default:
+				if (code_len == MATROSKA_MAX_ID_LENGTH)
+				{
+					read_vint_block_skip(file);
+					code = 0;
+					code_len = 0;
+				}
+				break;
+		}
+	}
+}
+
+static void parse_content_encodings(FILE *file, struct matroska_content_encoding **encodings, int *count, int *overflow)
+{
+	ULLONG len = read_vint_length(file);
+	ULLONG pos = get_current_byte(file);
+
+	uint32_t code = 0;
+	int code_len = 0;
+	while (1)
+	{
+		ULLONG cur = get_current_byte(file);
+		if (cur < pos || cur - pos >= len)
+			break;
+		code <<= 8;
+		code += mkv_read_byte(file);
+		if (feof(file))
+			break;
+		code_len++;
+
+		switch (code)
+		{
+			case MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING:
+				if (*count >= MATROSKA_MAX_CONTENT_ENCODINGS)
+				{
+					*overflow = 1;
+					read_vint_block_skip(file);
+				}
+				else
+				{
+					struct matroska_content_encoding enc;
+					parse_content_encoding(file, &enc);
+					void *tmp = realloc(*encodings, (size_t)(*count + 1) * sizeof(struct matroska_content_encoding));
+					if (tmp == NULL)
+						fatal(EXIT_NOT_ENOUGH_MEMORY, "In parse_content_encodings: Out of memory.");
+					*encodings = tmp;
+					(*encodings)[*count] = enc;
+					(*count)++;
+				}
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			case MATROSKA_VOID:
+			case MATROSKA_CRC32:
+				read_vint_block_skip(file);
+				MATROSKA_SWITCH_BREAK(code, code_len);
+			default:
+				if (code_len == MATROSKA_MAX_ID_LENGTH)
+				{
+					read_vint_block_skip(file);
+					code = 0;
+					code_len = 0;
+				}
+				break;
+		}
+	}
+}
+
+// Sort descending by ContentEncodingOrder; equal orders reverse to match LIFO decode order.
+static void sort_content_encodings_for_decode(struct matroska_content_encoding *encodings, int count)
+{
+	for (int i = 1; i < count; i++)
+	{
+		struct matroska_content_encoding key = encodings[i];
+		int j = i - 1;
+		while (j >= 0 && encodings[j].order <= key.order)
+		{
+			encodings[j + 1] = encodings[j];
+			j--;
+		}
+		encodings[j + 1] = key;
+	}
+}
+
+static int has_unsupported_encoding(const struct matroska_content_encoding *encodings, int count, int overflow, ULLONG scope_mask)
+{
+	if (overflow)
+		return 1;
+	for (int i = 0; i < count; i++)
+	{
+		if ((encodings[i].scope & scope_mask) == 0)
+			continue;
+		if (encodings[i].type != MATROSKA_CONTENT_ENCODING_TYPE_COMPRESSION ||
+		    encodings[i].algo != MATROSKA_CONTENT_COMP_ALGO_ZLIB)
+			return 1;
+	}
+	return 0;
+}
+
+static char *decompress_zlib(const unsigned char *input, ULLONG input_size, ULLONG track_number, ULLONG *out_size)
+{
+	if (input == NULL || input_size == 0 || input_size > UINT_MAX)
+	{
+		mprint(MATROSKA_WARNING "Track " LLU ": invalid zlib payload size " LLU "\n", track_number, input_size);
+		return NULL;
+	}
+
+	z_stream strm;
+	memset(&strm, 0, sizeof(strm));
+	strm.next_in = (Bytef *)input;
+	strm.avail_in = (uInt)input_size;
+
+	int ret = inflateInit(&strm);
+	if (ret != Z_OK)
+	{
+		mprint(MATROSKA_WARNING "Track " LLU ": inflateInit failed (err=%d)\n", track_number, ret);
+		return NULL;
+	}
+
+	size_t cap = (input_size > MATROSKA_MAX_DECOMPRESSED_SIZE / 4)
+			 ? MATROSKA_MAX_DECOMPRESSED_SIZE
+			 : (size_t)input_size * 4;
+	if (cap < 256)
+		cap = 256;
+
+	unsigned char *out = malloc(cap + 1);
+	if (out == NULL)
+	{
+		inflateEnd(&strm);
+		fatal(EXIT_NOT_ENOUGH_MEMORY, "In decompress_zlib: Out of memory.");
+	}
+
+	while (1)
+	{
+		strm.next_out = (Bytef *)(out + strm.total_out);
+		strm.avail_out = (uInt)(cap - strm.total_out);
+		ret = inflate(&strm, Z_NO_FLUSH);
+		if (ret == Z_STREAM_END)
+			break;
+		if ((ret == Z_OK || ret == Z_BUF_ERROR) && strm.avail_out == 0)
+		{
+			if (cap >= MATROSKA_MAX_DECOMPRESSED_SIZE)
+			{
+				mprint(MATROSKA_WARNING "Track " LLU ": decompressed subtitle data exceeds %u bytes limit\n",
+				       track_number, MATROSKA_MAX_DECOMPRESSED_SIZE);
+				inflateEnd(&strm);
+				free(out);
+				return NULL;
+			}
+			size_t new_cap = (cap > MATROSKA_MAX_DECOMPRESSED_SIZE / 2)
+					     ? MATROSKA_MAX_DECOMPRESSED_SIZE
+					     : cap * 2;
+			unsigned char *tmp = realloc(out, new_cap + 1);
+			if (tmp == NULL)
+			{
+				inflateEnd(&strm);
+				free(out);
+				fatal(EXIT_NOT_ENOUGH_MEMORY, "In decompress_zlib: Out of memory.");
+			}
+			out = tmp;
+			cap = new_cap;
+			continue;
+		}
+		mprint(MATROSKA_WARNING "Track " LLU ": zlib decompression failed (err=%d)\n", track_number, ret);
+		inflateEnd(&strm);
+		free(out);
+		return NULL;
+	}
+
+	*out_size = (ULLONG)strm.total_out;
+	out[strm.total_out] = '\0';
+	inflateEnd(&strm);
+	return (char *)out;
+}
+
+/* Takes ownership of data; returns decoded buffer (or NULL on failure, with data freed). */
+static char *decode_track_content(const struct matroska_sub_track *track, char *data, ULLONG size, ULLONG scope_mask, ULLONG *out_size)
+{
+	if (track->encodings_count == 0 ||
+	    has_unsupported_encoding(track->encodings, track->encodings_count, track->encodings_overflow, scope_mask))
+	{
+		*out_size = size;
+		return data;
+	}
+
+	char *cur = data;
+	ULLONG cur_size = size;
+	for (int i = 0; i < track->encodings_count; i++)
+	{
+		if ((track->encodings[i].scope & scope_mask) == 0)
+			continue;
+		ULLONG next_size = 0;
+		char *next = decompress_zlib((const unsigned char *)cur, cur_size, track->track_number, &next_size);
+		free(cur);
+		if (next == NULL)
+			return NULL;
+		cur = next;
+		cur_size = next_size;
+	}
+
+	*out_size = cur_size;
+	return cur;
+}
+
 int find_sub_track_index(struct matroska_ctx *mkv_ctx, ULLONG track_number)
 {
 	for (int i = mkv_ctx->sub_tracks_count - 1; i >= 0; i--)
@@ -342,6 +634,12 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 	ULLONG size = pos + len - get_current_byte(file);
 	char *message = read_bytes_signed(file, size);
 	struct matroska_sub_track *track = mkv_ctx->sub_tracks[sub_track_index];
+
+	ULLONG decoded_size = size;
+	message = decode_track_content(track, message, size, MATROSKA_CONTENT_ENCODING_SCOPE_FRAME, &decoded_size);
+	if (message == NULL)
+		return NULL;
+	size = decoded_size;
 
 	struct matroska_sub_sentence *sentence = malloc(sizeof(struct matroska_sub_sentence));
 	if (sentence == NULL)
@@ -901,9 +1199,13 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In parse_segment_track_entry: Out of memory allocating default language.");
 	}
 	char *header = NULL;
+	ULLONG header_len = 0;
 	char *lang_ietf = NULL;
 	char *codec_id_string = NULL;
 	enum matroska_track_subtitle_codec_id codec_id = MATROSKA_TRACK_SUBTITLE_CODEC_ID_UTF8;
+	struct matroska_content_encoding *encodings = NULL;
+	int encodings_count = 0;
+	int encodings_overflow = 0;
 
 	uint32_t code = 0;
 	int code_len = 0;
@@ -982,8 +1284,12 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_TRACK_CODEC_PRIVATE:
 				// We handle DVB's private data differently
-				if (track_type == MATROSKA_TRACK_TYPE_SUBTITLE && strcmp((const char *)codec_id_string, (const char *)dvb_codec_id) != 0)
-					header = read_vint_block_string(file);
+				if (track_type == MATROSKA_TRACK_TYPE_SUBTITLE && codec_id_string != NULL && strcmp((const char *)codec_id_string, (const char *)dvb_codec_id) != 0)
+				{
+					free(header);
+					header_len = read_vint_length(file);
+					header = read_bytes_signed(file, header_len);
+				}
 				else
 					parse_private_codec_data(mkv_ctx, codec_id_string, track_number, lang);
 				MATROSKA_SWITCH_BREAK(code, code_len);
@@ -1018,7 +1324,7 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 				read_vint_block_skip(file);
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_TRACK_CONTENT_ENCODINGS:
-				read_vint_block_skip(file);
+				parse_content_encodings(file, &encodings, &encodings_count, &encodings_overflow);
 				MATROSKA_SWITCH_BREAK(code, code_len);
 
 				/* Deprecated IDs */
@@ -1077,6 +1383,30 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 
 	if (track_type == MATROSKA_TRACK_TYPE_SUBTITLE)
 	{
+		if (encodings_count > 1)
+			sort_content_encodings_for_decode(encodings, encodings_count);
+		if (encodings_overflow)
+		{
+			mprint(MATROSKA_WARNING "Track " LLU " has more than %d ContentEncoding entries; skipping decompression\n",
+			       track_number, MATROSKA_MAX_CONTENT_ENCODINGS);
+		}
+		else
+		{
+			for (int i = 0; i < encodings_count; i++)
+			{
+				if (encodings[i].type != MATROSKA_CONTENT_ENCODING_TYPE_COMPRESSION)
+				{
+					mprint(MATROSKA_WARNING "Track " LLU " uses unsupported ContentEncoding type " LLU " (scope " LLU ")\n",
+					       track_number, encodings[i].type, encodings[i].scope);
+				}
+				else if (encodings[i].algo != MATROSKA_CONTENT_COMP_ALGO_ZLIB)
+				{
+					mprint(MATROSKA_WARNING "Track " LLU " uses unsupported ContentCompAlgo " LLU " (scope " LLU "); only zlib is supported\n",
+					       track_number, encodings[i].algo, encodings[i].scope);
+				}
+			}
+		}
+
 		struct matroska_sub_track *sub_track = malloc(sizeof(struct matroska_sub_track));
 		if (sub_track == NULL)
 			fatal(EXIT_NOT_ENOUGH_MEMORY, "In parse_segment_track_entry: Out of memory allocating sub_track.");
@@ -1087,9 +1417,18 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 		sub_track->lang_index = 0;
 		sub_track->codec_id = codec_id;
 		sub_track->codec_id_string = codec_id_string;
+		sub_track->encodings = encodings;
+		sub_track->encodings_count = encodings_count;
+		sub_track->encodings_overflow = encodings_overflow;
 		sub_track->sentence_count = 0;
 		sub_track->last_timestamp = 0;
 		sub_track->sentences = NULL;
+		if (sub_track->header != NULL)
+		{
+			ULLONG decoded_header_len = header_len;
+			sub_track->header = decode_track_content(sub_track, sub_track->header, header_len,
+								 MATROSKA_CONTENT_ENCODING_SCOPE_PRIVATE, &decoded_header_len);
+		}
 		for (int i = 0; i < mkv_ctx->sub_tracks_count; i++)
 			if (strcmp((const char *)mkv_ctx->sub_tracks[i]->lang, (const char *)lang) == 0)
 				sub_track->lang_index++;
@@ -1102,6 +1441,8 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 	}
 	else
 	{
+		free(header);
+		free(encodings);
 		free(lang);
 		if (lang_ietf)
 			free(lang_ietf);
@@ -1867,7 +2208,7 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 				size++;
 			write_wrapped(desc, sentence->text + size, sentence->text_size - size);
 
-			if (sentence->text[sentence->text_size - 1] == '\n')
+			if (sentence->text_size > 0 && sentence->text[sentence->text_size - 1] == '\n')
 			{
 				write_wrapped(desc, "\n", 1);
 			}
@@ -1919,6 +2260,8 @@ void free_sub_track(struct matroska_sub_track *track)
 		free(track->lang_ietf);
 	if (track->codec_id_string != NULL)
 		free(track->codec_id_string);
+	if (track->encodings != NULL)
+		free(track->encodings);
 	for (int i = 0; i < track->sentence_count; i++)
 	{
 		struct matroska_sub_sentence *sentence = track->sentences[i];
