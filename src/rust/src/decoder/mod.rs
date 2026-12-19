@@ -579,11 +579,14 @@ impl dtvcc_symbol {
     /// Create a new 16 bit symbol
     pub fn new_16(data1: u8, data2: u8) -> Self {
         let sym = ((data1 as u16) << 8) | data2 as u16;
-        Self { init: 1, sym }
+        Self { init: 2, sym }
     }
     /// Check if symbol is initialized
     pub fn is_set(&self) -> bool {
-        is_true(self.init)
+        self.init != 0
+    }
+    pub fn is_p16(&self) -> bool {
+        self.init == 2
     }
 }
 
