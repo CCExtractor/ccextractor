@@ -1935,6 +1935,34 @@ void free_sub_track(struct matroska_sub_track *track)
 	free(track);
 }
 
+static int contains_case_insensitive(const char *text, const char *pattern)
+{
+        if (text == NULL || pattern == NULL)
+                return 0;
+
+        if (*pattern == '\0')
+                return 1;
+
+        for (; *text != '\0'; text++)
+        {
+                const char *t = text;
+                const char *p = pattern;
+
+                while (*t != '\0' && *p != '\0' &&
+                       cctolower((unsigned char)*t) ==
+                       cctolower((unsigned char)*p))
+                {
+                        t++;
+                        p++;
+                }
+
+                if (*p == '\0')
+                        return 1;
+        }
+
+        return 0;
+}
+
 void matroska_save_all(struct matroska_ctx *mkv_ctx, char *lang)
 {
 	for (int i = 0; i < mkv_ctx->sub_tracks_count; i++)
@@ -1946,11 +1974,12 @@ void matroska_save_all(struct matroska_ctx *mkv_ctx, char *lang)
 			 * This lets users pass either form to --mkvlang. */
 			int matched = 0;
 			if (mkv_ctx->sub_tracks[i]->lang_ietf &&
-			    strstr(lang, mkv_ctx->sub_tracks[i]->lang_ietf) != NULL)
-				matched = 1;
+				contains_case_insensitive(lang, mkv_ctx->sub_tracks[i]->lang_ietf))
+					matched = 1;
+
 			if (!matched &&
-			    strstr(lang, mkv_ctx->sub_tracks[i]->lang) != NULL)
-				matched = 1;
+				contains_case_insensitive(lang, mkv_ctx->sub_tracks[i]->lang))
+					matched = 1;
 			if (matched)
 				save_sub_track(mkv_ctx, mkv_ctx->sub_tracks[i]);
 		}
