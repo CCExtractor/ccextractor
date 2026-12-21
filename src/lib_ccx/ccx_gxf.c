@@ -930,13 +930,20 @@ static int parse_mpeg_packet(struct ccx_demuxer *demux, int len, struct demuxer_
 	/* len is the packet's mpeg_pic_size, taken straight from the file (a
 	   24-bit value). data->buffer is a fixed BUFSIZE allocation, so make
 	   sure the read fits before it writes past the end of the buffer. */
-	if (len < 0 || (size_t)data->len + (size_t)len > (size_t)BUFSIZE)
+	if (len < 0)
+	{
+		log("GXF: invalid mpeg packet size %d\n", len);
+		return CCX_EINVAL;
+	}
+	if ((size_t)data->len + (size_t)len > (size_t)BUFSIZE)
 	{
 		log("GXF: mpeg packet size %d does not fit the demuxer buffer; skipping\n", len);
 		result = buffered_skip(demux, len);
 		demux->past += result;
 		if (result != len)
+		{
 			ret = CCX_EOF;
+		}
 		return ret;
 	}
 
