@@ -809,7 +809,8 @@ int process_hevc_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_fra
 	set_current_pts(dec_ctx->timing, frame.FTS * (MPEG_CLOCK_FREQ / 1000));
 	set_fts(dec_ctx->timing);
 
-	// Set HEVC mode for NAL parsing
+	// Set HEVC mode and container buffer type so frame PTS is not shifted by cb_field counters
+	dec_ctx->in_bufferdatatype = CCX_H264;
 	dec_ctx->avc_ctx->is_hevc = 1;
 
 	// NAL unit length is assumed to be 4 (same as AVC in Matroska)
@@ -841,13 +842,7 @@ int process_hevc_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_fra
 	// Flush any accumulated CC data after processing this frame
 	// This is critical for HEVC because store_hdcc() is normally called from
 	// slice_header() which is AVC-only
-	if (dec_ctx->avc_ctx->cc_count > 0)
-	{
-		store_hdcc(enc_ctx, dec_ctx, dec_ctx->avc_ctx->cc_data, dec_ctx->avc_ctx->cc_count,
-			   dec_ctx->timing->current_tref, dec_ctx->timing->fts_now, &mkv_ctx->dec_sub);
-		dec_ctx->avc_ctx->cc_buffer_saved = CCX_TRUE;
-		dec_ctx->avc_ctx->cc_count = 0;
-	}
+	store_hevc_hdcc(enc_ctx, dec_ctx, &mkv_ctx->dec_sub);
 
 	mkv_ctx->current_second = (int)(get_fts(dec_ctx->timing, dec_ctx->current_field) / 1000);
 
@@ -2083,6 +2078,14 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	// 100% done
 	activity_progress(100, (int)(mkv_ctx->current_second / 60),
 			  (int)(mkv_ctx->current_second % 60));
+
+	// Flush any buffered HEVC captions from the last GOP
+	if (mkv_ctx->hevc_track_number > -1 && !list_empty(&ctx->dec_ctx_head))
+	{
+		struct lib_cc_decode *dec_ctx = update_decoder_list(ctx);
+		if (dec_ctx->has_ccdata_buffered)
+			process_hdcc(get_encoder_by_pn(ctx, 0), dec_ctx, &mkv_ctx->dec_sub);
+	}
 
 	matroska_save_all(mkv_ctx, ccx_options.mkvlang);
 
