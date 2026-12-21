@@ -65,6 +65,37 @@ static ULLONG read_block_timestamp(FILE *file, ULLONG cluster_timecode)
 	return (ULLONG)((LLONG)cluster_timecode + offset);
 }
 
+// Convert Matroska ticks (in units of Segment TimecodeScale nanoseconds) to
+// milliseconds without risking 64-bit multiplication overflow.
+static ULLONG scale_matroska_timestamp(ULLONG ticks, ULLONG timecode_scale)
+{
+	if (timecode_scale == 0 || timecode_scale == MATROSKA_DEFAULT_TIMECODE_SCALE)
+		return ticks;
+	if (ticks <= ULLONG_MAX / timecode_scale)
+		return (ticks * timecode_scale) / MATROSKA_DEFAULT_TIMECODE_SCALE;
+
+	ULLONG tq = ticks / MATROSKA_DEFAULT_TIMECODE_SCALE;
+	ULLONG tr = ticks % MATROSKA_DEFAULT_TIMECODE_SCALE;
+	ULLONG sq = timecode_scale / MATROSKA_DEFAULT_TIMECODE_SCALE;
+	ULLONG sr = timecode_scale % MATROSKA_DEFAULT_TIMECODE_SCALE;
+
+	if (tq > 0 && sq > 0 && (tq > ULLONG_MAX / sq || tq * sq > ULLONG_MAX / MATROSKA_DEFAULT_TIMECODE_SCALE))
+		return ULLONG_MAX;
+
+	ULLONG res = tq * sq * MATROSKA_DEFAULT_TIMECODE_SCALE;
+	ULLONG terms[3];
+	terms[0] = (sr != 0 && tq > ULLONG_MAX / sr) ? ULLONG_MAX : tq * sr;
+	terms[1] = (sq != 0 && tr > ULLONG_MAX / sq) ? ULLONG_MAX : tr * sq;
+	terms[2] = (tr * sr) / MATROSKA_DEFAULT_TIMECODE_SCALE;
+	for (int i = 0; i < 3; i++)
+	{
+		if (res > ULLONG_MAX - terms[i])
+			return ULLONG_MAX;
+		res += terms[i];
+	}
+	return res;
+}
+
 ULLONG read_vint_length(FILE *file)
 {
 	UBYTE ch = mkv_read_byte(file);
@@ -195,8 +226,9 @@ void parse_ebml(FILE *file)
 	}
 }
 
-void parse_segment_info(FILE *file)
+void parse_segment_info(struct matroska_ctx *mkv_ctx)
 {
+	FILE *file = mkv_ctx->file;
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
 
@@ -242,8 +274,15 @@ void parse_segment_info(FILE *file)
 				read_vint_block_skip(file);
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_INFO_TIMECODE_SCALE:
-				mprint("Timecode scale: " LLD "\n", read_vint_block_int(file));
+			{
+				ULLONG scale = read_vint_block_int(file);
+				mprint("Timecode scale: " LLU "\n", scale);
+				if (scale > 0)
+					mkv_ctx->timecode_scale = scale;
+				else
+					mprint(MATROSKA_WARNING "Invalid timecode scale 0, keeping " LLU "\n", mkv_ctx->timecode_scale);
 				MATROSKA_SWITCH_BREAK(code, code_len);
+			}
 			case MATROSKA_SEGMENT_INFO_DURATION:
 				read_vint_block_skip(file);
 				MATROSKA_SWITCH_BREAK(code, code_len);
@@ -335,7 +374,8 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 	}
 	mkv_ctx->block_index = sub_track_index;
 
-	ULLONG timestamp = read_block_timestamp(file, cluster_timecode);
+	ULLONG raw_timestamp = read_block_timestamp(file, cluster_timecode);
+	ULLONG timestamp = scale_matroska_timestamp(raw_timestamp, mkv_ctx->timecode_scale);
 
 	mkv_read_byte(file); // skip one byte
 
@@ -350,6 +390,7 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In parse_segment_cluster_block_group_block: Out of memory.");
 	}
 	sentence->blockaddition = NULL;
+	sentence->start_ticks = raw_timestamp;
 	sentence->time_end = 0; // Initialize time_end so that it is updated if it was not set
 
 	if (strcmp(track->codec_id_string, dvb_codec_id) == 0)
@@ -581,9 +622,16 @@ void parse_segment_cluster_block_group(struct matroska_ctx *mkv_ctx, ULLONG clus
 		if (block_duration == ULONG_MAX)
 			sentence_list[i]->time_end = ULONG_MAX;
 		else if (sentence_list[i]->time_end == 0)
+		{
 			// If no time_end is set, set it according to block_duration.
 			// We need this check for correct DVB timecodes
-			sentence_list[i]->time_end = sentence_list[i]->time_start + block_duration;
+			if (block_duration > ULLONG_MAX - sentence_list[i]->start_ticks)
+				sentence_list[i]->time_end = ULLONG_MAX;
+			else
+				sentence_list[i]->time_end = scale_matroska_timestamp(
+				    sentence_list[i]->start_ticks + block_duration,
+				    mkv_ctx->timecode_scale);
+		}
 
 		if (ccx_options.gui_mode_reports)
 		{
@@ -717,7 +765,7 @@ void parse_simple_block(struct matroska_ctx *mkv_ctx, ULLONG frame_timestamp)
 		return;
 	}
 
-	ULLONG timestamp = read_block_timestamp(file, frame_timestamp);
+	ULLONG timestamp = scale_matroska_timestamp(read_block_timestamp(file, frame_timestamp), mkv_ctx->timecode_scale);
 	mkv_read_byte(file); // skip flags byte
 
 	// Construct the frame
@@ -1303,7 +1351,7 @@ void parse_segment(struct matroska_ctx *mkv_ctx)
 				read_vint_block_skip(file);
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_INFO:
-				parse_segment_info(file);
+				parse_segment_info(mkv_ctx);
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_CLUSTER:
 				// read_vint_block_skip(file);
@@ -2061,6 +2109,7 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	mkv_ctx->sub_tracks_count = 0;
 	mkv_ctx->sentence_count = 0;
 	mkv_ctx->current_second = 0;
+	mkv_ctx->timecode_scale = MATROSKA_DEFAULT_TIMECODE_SCALE;
 	mkv_ctx->filename = ctx->inputfile[ctx->current_file];
 	mkv_ctx->file = create_file(ctx);
 	if (mkv_ctx->file == NULL)
