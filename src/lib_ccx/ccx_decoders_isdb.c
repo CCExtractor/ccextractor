@@ -282,6 +282,8 @@ typedef struct
  */
 void delete_isdb_decoder(void **isdb_ctx)
 {
+	if (!isdb_ctx || !*isdb_ctx)
+		return;
 	ISDBSubContext *ctx = *isdb_ctx;
 	struct ISDBText *text = NULL;
 	struct ISDBText *text1 = NULL;
