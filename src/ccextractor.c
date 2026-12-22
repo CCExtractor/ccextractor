@@ -155,11 +155,13 @@ int start_ccx()
 		// Also true for bin formats, but -nosync might have created a
 		// broken timeline for debug purposes.
 		// Disable too in MP4, specs doesn't say that there can't be a jump
+		// SCC timecodes are the timeline: pauses longer than the sync limit are normal
 		switch (stream_mode)
 		{
 			case CCX_SM_MCPOODLESRAW:
 			case CCX_SM_RCWT:
 			case CCX_SM_MP4:
+			case CCX_SM_SCC:
 #ifdef WTV_DEBUG
 			case CCX_SM_HEX_DUMP:
 #endif
