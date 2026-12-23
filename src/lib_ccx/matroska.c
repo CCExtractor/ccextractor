@@ -2003,8 +2003,8 @@ void matroska_save_all(struct matroska_ctx *mkv_ctx, char *lang)
 		if (lang)
 		{
 			int matched = language_filter_matches(lang,
-						      mkv_ctx->sub_tracks[i]->lang,
-						      mkv_ctx->sub_tracks[i]->lang_ietf);
+							      mkv_ctx->sub_tracks[i]->lang,
+							      mkv_ctx->sub_tracks[i]->lang_ietf);
 			if (matched)
 				save_sub_track(mkv_ctx, mkv_ctx->sub_tracks[i]);
 		}
