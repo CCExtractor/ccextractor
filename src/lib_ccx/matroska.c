@@ -713,7 +713,7 @@ void parse_simple_block(struct matroska_ctx *mkv_ctx, ULLONG frame_timestamp)
 	if (!is_avc && !is_hevc && !is_mpeg2)
 	{
 		// Skip everything except AVC/HEVC tracks
-		skip_bytes(file, len - 1); // 1 byte for track
+		set_bytes(file, pos + len);
 		return;
 	}
 
