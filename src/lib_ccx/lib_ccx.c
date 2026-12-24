@@ -252,6 +252,19 @@ void dinit_libraries(struct lib_ccx_ctx **ctx)
 			encode_sub(enc_ctx, &dec_ctx->dec_sub);
 			dec_ctx->dec_sub.got_output = CCX_FALSE;
 		}
+		// Some encoders share this decoder's timing (general_loop.c, mp4.c, Rust mp4.rs).
+		// It is freed below, before the encoders, so don't leave them pointing at it.
+		// The WebVTT footer writes the header if no caption did, and --timestamp-map
+		// reads this timing for it, so write that header now, while the timing is valid.
+		struct encoder_ctx *enc_iter;
+		list_for_each_entry(enc_iter, &lctx->enc_ctx_head, list, struct encoder_ctx)
+		{
+			if (enc_iter->timing != dec_ctx->timing)
+				continue;
+			if (enc_iter->write_format == CCX_OF_WEBVTT && !enc_iter->wrote_webvtt_header)
+				write_webvtt_header(enc_iter);
+			enc_iter->timing = NULL;
+		}
 		list_del(&dec_ctx->list);
 		dinit_cc_decode(&dec_ctx);
 	}
