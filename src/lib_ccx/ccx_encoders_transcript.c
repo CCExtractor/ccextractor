@@ -214,18 +214,10 @@ int write_cc_subtitle_as_transcript(struct cc_subtitle *sub, struct encoder_ctx 
 
 		} while ((str = strtok_r(NULL, "\r\n", &save_str)));
 
-		if (wrote_something)
+		ret = write(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
+		if (ret < context->encoded_end_frame_length)
 		{
-			context->transcript_written_subs++;
-			ret = write(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
-			if (ret < context->encoded_end_frame_length)
-			{
-				mprint("Warning:Loss of data\n");
-			}
-		}
-		else
-		{
-			context->transcript_dropped_subs++;
+			mprint("Warning:Loss of data\n");
 		}
 
 		freep(&sub->data);
