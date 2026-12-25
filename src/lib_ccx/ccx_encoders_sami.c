@@ -96,7 +96,7 @@ int write_stringz_as_sami(char *string, struct encoder_ctx *context, LLONG ms_st
 		goto end;
 	snprintf(str, sizeof(str),
 		 "<SYNC start=%llu><P class=\"UNKNOWNCC\">&nbsp;</P></SYNC>\r\n\r\n",
-		 (unsigned long long)ms_end);
+		 (unsigned long long)(ms_end > 0 ? ms_end - 1 : 0)); // - 1 to prevent overlap
 	if (context->encoding != CCX_ENC_UNICODE)
 	{
 		dbg_print(CCX_DMT_DECODER_608, "\r%s\n", str);
