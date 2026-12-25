@@ -67,8 +67,7 @@ impl dtvcc_tv_screen {
         );
 
         // Only these formats can be written for CEA-708 (see write()). For
-        // the others, don't create a file that would stay empty, and say once
-        // why the CEA-708 captions are missing.
+        // the others, don't create a file that would stay empty.
         if !matches!(
             writer.write_format,
             ccx_output_format::CCX_OF_SRT
@@ -76,14 +75,21 @@ impl dtvcc_tv_screen {
                 | ccx_output_format::CCX_OF_TRANSCRIPT
                 | ccx_output_format::CCX_OF_SCC
         ) {
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                if let Some(logger) = lib_ccxr::util::log::logger() {
-                    logger.log_info(&format_args!(
-                        "\n[CEA-708] This output format is not supported for CEA-708 captions, so they are not written. Use srt, sami, ttxt, txt or scc for them.\n"
-                    ));
-                }
-            });
+            // RCWT and MCC store the raw CEA-708 data in the main output file, so
+            // only the other formats lose the captions. Say so once.
+            if !matches!(
+                writer.write_format,
+                ccx_output_format::CCX_OF_RCWT | ccx_output_format::CCX_OF_MCC
+            ) {
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| {
+                    if let Some(logger) = lib_ccxr::util::log::logger() {
+                        logger.log_info(&format_args!(
+                            "\n[CEA-708] This output format is not supported for CEA-708 captions, so they are not written. Use srt, sami, ttxt, txt or scc for them.\n"
+                        ));
+                    }
+                });
+            }
             self.write_debug();
             return Ok(());
         }
