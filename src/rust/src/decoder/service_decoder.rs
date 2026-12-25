@@ -139,7 +139,7 @@ impl dtvcc_service_decoder {
                 }
             }
             dtvcc_window_pd::DTVCC_WINDOW_PD_RIGHT_LEFT => {
-                window.pen_column = window.col_count;
+                window.pen_column = window.col_count - 1;
                 if window.pen_row + 1 < window.row_count {
                     window.pen_row += 1;
                 } else {
@@ -155,7 +155,7 @@ impl dtvcc_service_decoder {
                 }
             }
             dtvcc_window_pd::DTVCC_WINDOW_PD_BOTTOM_TOP => {
-                window.pen_row = window.row_count;
+                window.pen_row = window.row_count - 1;
                 if window.pen_column + 1 < window.col_count {
                     window.pen_column += 1;
                 } else {
@@ -1382,7 +1382,7 @@ mod test {
             dtvcc_window_pd::DTVCC_WINDOW_PD_RIGHT_LEFT as i32;
         decoder.process_cr(&mut encoder, &mut timing, no_rollup);
         assert_eq!(decoder.windows[0].pen_row, 3);
-        assert_eq!(decoder.windows[0].pen_column, 10);
+        assert_eq!(decoder.windows[0].pen_column, 9);
 
         // Set temp values of window
         set_tmp_values(&mut decoder.windows[0]);
@@ -1399,8 +1399,31 @@ mod test {
         decoder.windows[0].attribs.print_direction =
             dtvcc_window_pd::DTVCC_WINDOW_PD_BOTTOM_TOP as i32;
         decoder.process_cr(&mut encoder, &mut timing, no_rollup);
-        assert_eq!(decoder.windows[0].pen_row, 5);
+        assert_eq!(decoder.windows[0].pen_row, 4);
         assert_eq!(decoder.windows[0].pen_column, 6);
+    }
+
+    #[test]
+    fn test_process_cr_bottom_top_full_height_window() {
+        let mut decoder = get_zero_allocated_obj::<dtvcc_service_decoder>();
+        let mut encoder = encoder_ctx::default();
+        let mut timing = ccx_common_timing_ctx::default();
+
+        // 15-row window, the largest allowed, printing bottom to top
+        decoder.handle_define_windows(0, &[0x00, 0x00, 0x00, 0x0E, 0x1F, 0x08], &mut timing);
+        decoder.windows[0].attribs.print_direction =
+            dtvcc_window_pd::DTVCC_WINDOW_PD_BOTTOM_TOP as i32;
+
+        // CR puts the pen on the last row, inside rows[], so HCR can clear it
+        decoder.process_cr(&mut encoder, &mut timing, false);
+        assert_eq!(decoder.windows[0].pen_row, CCX_DTVCC_MAX_ROWS as i32 - 1);
+        decoder.process_hcr();
+
+        // The next character lands on that row instead of being dropped
+        decoder.process_character(dtvcc_symbol::new(0x41));
+        let window = &decoder.windows[0];
+        let sym = unsafe { window.rows[CCX_DTVCC_MAX_ROWS as usize - 1].read() };
+        assert_eq!(sym.sym, 0x41);
     }
 
     #[test]
