@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::convert::TryInto;
 use std::fs::File;
 use std::io::{prelude::*, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::string::String;
 
@@ -101,14 +101,31 @@ where
     }
 }
 
-fn process_word_file(filename: &str, list: &mut Vec<String>) -> Result<(), std::io::Error> {
-    let file = File::open(filename)?;
+/// Adds the words of a `--capfile` or `--profanity-file` file to `list`. An empty path means
+/// that the option was not used.
+fn load_word_file(path: &Path, description: &str, list: &mut Vec<String>) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+
+    if let Err(err) = process_word_file(path, list) {
+        fatal!(
+            cause = ExitCause::ErrorInCapitalizationFile;
+           "Could not read the {} file '{}': {}\n", description, path.display(), err
+        );
+    }
+}
+
+fn process_word_file(path: &Path, list: &mut Vec<String>) -> Result<(), std::io::Error> {
+    let file = File::open(path)?;
     let reader = BufReader::new(file);
     let mut num = 0;
 
     for line in reader.lines() {
         num += 1;
         let line = line?;
+        // Windows editors can save the file with a UTF-8 BOM
+        let line = line.trim_start_matches('\u{feff}');
         if line.starts_with('#') {
             continue;
         }
@@ -1447,29 +1464,15 @@ impl OptionsExt for Options {
         if self.enc_cfg.sentence_cap {
             add_builtin_capitalization(capitalization_list);
 
-            if self.sentence_cap_file.exists() {
-                if let Some(sentence_cap_file) = self.sentence_cap_file.to_str() {
-                    if process_word_file(sentence_cap_file, capitalization_list).is_err() {
-                        fatal!(
-                            cause = ExitCause::ErrorInCapitalizationFile;
-                           "There was an error processing the capitalization file.\n"
-                        );
-                    }
-                }
-            }
+            load_word_file(
+                &self.sentence_cap_file,
+                "capitalization",
+                capitalization_list,
+            );
         }
         if self.enc_cfg.filter_profanity {
             add_builtin_profane(profane);
-            if self.filter_profanity_file.exists() {
-                if let Some(filter_profanity_file) = self.filter_profanity_file.to_str() {
-                    if process_word_file(filter_profanity_file, profane).is_err() {
-                        fatal!(
-                            cause = ExitCause::ErrorInCapitalizationFile;
-                           "There was an error processing the profanity file.\n"
-                        );
-                    }
-                }
-            }
+            load_word_file(&self.filter_profanity_file, "profanity", profane);
         }
 
         // Init telexcc redundant options
@@ -2609,9 +2612,28 @@ pub mod tests {
 
     #[test]
     fn test_capfile_sets_capitalization_file() {
-        let (options, _) = parse_args(&["--capfile", "words.txt"]);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path().to_str().unwrap();
+        let (options, _) = parse_args(&["--capfile", path]);
         assert!(options.enc_cfg.sentence_cap);
-        assert_eq!(options.sentence_cap_file.to_str(), Some("words.txt"));
+        assert_eq!(options.sentence_cap_file.to_str(), Some(path));
+    }
+
+    #[test]
+    fn test_word_file_ignores_bom_and_comments() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all("\u{feff}NASA\r\n# comment\r\n\r\n FBI \r\n".as_bytes())
+            .unwrap();
+
+        let mut words = vec![];
+        process_word_file(file.path(), &mut words).unwrap();
+        assert_eq!(words, ["NASA", "FBI"]);
+    }
+
+    #[test]
+    fn test_missing_word_file_is_an_error() {
+        let mut words = vec![];
+        assert!(process_word_file(Path::new("/no/such/words.txt"), &mut words).is_err());
     }
 
     #[test]
@@ -2622,9 +2644,11 @@ pub mod tests {
 
     #[test]
     fn test_profanity_file_sets_filter_file() {
-        let (options, _) = parse_args(&["--profanity-file", "badwords.txt"]);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path().to_str().unwrap();
+        let (options, _) = parse_args(&["--profanity-file", path]);
         assert!(options.enc_cfg.filter_profanity);
-        assert_eq!(options.filter_profanity_file.to_str(), Some("badwords.txt"));
+        assert_eq!(options.filter_profanity_file.to_str(), Some(path));
     }
 
     #[test]
