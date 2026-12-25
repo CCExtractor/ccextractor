@@ -439,7 +439,9 @@ int start_ccx()
 		ret = 0;
 	}
 	else if (!ret)
+	{
 		mprint("\nNo captions were found in input.\n");
+	}
 
 	print_end_msg();
 
