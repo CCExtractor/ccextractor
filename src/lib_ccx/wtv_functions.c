@@ -21,9 +21,13 @@ int qsort_cmpint(const void *a, const void *b)
 	uint64_t va = *(const uint64_t *)a;
 	uint64_t vb = *(const uint64_t *)b;
 	if (va < vb)
+	{
 		return -1;
+	}
 	if (va > vb)
+	{
 		return 1;
+	}
 	return 0;
 }
 
@@ -105,8 +109,11 @@ void add_chunk(struct wtv_chunked_buffer *cb, uint64_t value)
 	for (x = 0; x < cb->count; x++)
 		if (cb->skip_chunks[x] == value)
 			return;
-	if (cb->count >= 255)
+	// Reserve one slot for the -1 sentinel (and stay within uint8_t count).
+	if ((size_t)cb->count >= (sizeof(cb->skip_chunks) / sizeof(cb->skip_chunks[0])) - 1)
+	{
 		return;
+	}
 	cb->skip_chunks[cb->count] = value;
 	cb->count++;
 }
@@ -122,7 +129,8 @@ void skip_sized_buffer(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb, u
 	cb->buffer = NULL;
 	cb->buffer_size = 0;
 	uint64_t start = cb->filepos;
-	if (cb->chunk < 256 && cb->skip_chunks[cb->chunk] != (uint64_t)-1 &&
+	if (cb->chunk < (sizeof(cb->skip_chunks) / sizeof(cb->skip_chunks[0])) &&
+	    cb->skip_chunks[cb->chunk] != (uint64_t)-1 &&
 	    cb->skip_chunks[cb->chunk] >= start && start + size > cb->skip_chunks[cb->chunk])
 	{
 		uint64_t skip = (cb->skip_chunks[cb->chunk] - start) + (WTV_META_CHUNK_SIZE) + (size - (cb->skip_chunks[cb->chunk] - start));
@@ -143,6 +151,10 @@ void skip_sized_buffer(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb, u
 #define WTV_MAX_ELEMENT_LEN (16 * 1024 * 1024)
 // How far to hunt for the next element header before giving up.
 #define WTV_RESYNC_LIMIT (4 * 1024 * 1024)
+// PES wrapper layout for raw WTV teletext packets (14-byte header, 8 bytes after length field).
+#define WTV_TELETEXT_PES_HEADER_LEN 14
+#define WTV_TELETEXT_PES_EXT_LEN 8
+#define WTV_TELETEXT_MAX_PES_PAYLOAD (0xFFFFU - WTV_TELETEXT_PES_EXT_LEN)
 
 // The bulk of the GUIDs that start a timeline element share these 15 trailing
 // bytes and differ only in the first (data, sync, index, stream1, stream2...),
@@ -190,6 +202,15 @@ static int wtv_resync(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb, ui
 	return 0;
 }
 
+static void handle_premature_eof(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb)
+{
+	free(cb->buffer);
+	cb->buffer_size = 0;
+	ctx->past = cb->filepos;
+	cb->buffer = NULL;
+	mprint("\nPremature end of file!\n");
+}
+
 // get_sized_buffer will alloc and set a buffer in the passed wtv_chunked_buffer struct
 // it will handle any meta data chunks that need to be skipped in the file
 // Will print error messages and return a null buffer on error.
@@ -218,7 +239,8 @@ void get_sized_buffer(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb, ui
 	cb->buffer_size = size;
 	uint64_t start = cb->filepos;
 
-	if (cb->chunk < 256 && cb->skip_chunks[cb->chunk] != (uint64_t)-1 &&
+	if (cb->chunk < (sizeof(cb->skip_chunks) / sizeof(cb->skip_chunks[0])) &&
+	    cb->skip_chunks[cb->chunk] != (uint64_t)-1 &&
 	    cb->skip_chunks[cb->chunk] >= start && (start + size) > cb->skip_chunks[cb->chunk])
 	{
 		size_t first_part = (size_t)(cb->skip_chunks[cb->chunk] - start);
@@ -226,11 +248,7 @@ void get_sized_buffer(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb, ui
 		result = buffered_read(ctx, cb->buffer, first_part);
 		if (result != (int64_t)first_part)
 		{
-			free(cb->buffer);
-			cb->buffer_size = 0;
-			ctx->past = cb->filepos;
-			cb->buffer = NULL;
-			mprint("\nPremature end of file!\n");
+			handle_premature_eof(ctx, cb);
 			return;
 		}
 		cb->filepos += first_part;
@@ -241,11 +259,7 @@ void get_sized_buffer(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb, ui
 		cb->chunk++;
 		if (result != (int64_t)second_part)
 		{
-			free(cb->buffer);
-			cb->buffer_size = 0;
-			ctx->past = cb->filepos;
-			cb->buffer = NULL;
-			mprint("\nPremature end of file!\n");
+			handle_premature_eof(ctx, cb);
 			return;
 		}
 	}
@@ -255,11 +269,7 @@ void get_sized_buffer(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb, ui
 		cb->filepos += size;
 		if (result != size)
 		{
-			free(cb->buffer);
-			cb->buffer_size = 0;
-			ctx->past = cb->filepos;
-			cb->buffer = NULL;
-			mprint("\nPremature end of file!\n");
+			handle_premature_eof(ctx, cb);
 			return;
 		}
 	}
@@ -445,7 +455,8 @@ int read_header(struct ccx_demuxer *ctx, struct wtv_chunked_buffer *cb)
 
 	// Seek forward to the start of the data dir
 	// Typically 0x40000
-	if (cb->chunk >= 256 || cb->skip_chunks[cb->chunk] == (uint64_t)-1)
+	if (cb->chunk >= (sizeof(cb->skip_chunks) / sizeof(cb->skip_chunks[0])) ||
+	    cb->skip_chunks[cb->chunk] == (uint64_t)-1)
 	{
 		free(parsebuf);
 		return CCX_EOF;
@@ -570,7 +581,7 @@ LLONG get_data(struct lib_ccx_ctx *ctx, struct wtv_chunked_buffer *cb, struct de
 				stream_guid = WTV_STREAM_VIDEO; // We want mpeg2 data if the user set -wtvmpeg2
 			else
 				stream_guid = WTV_STREAM_MSTVCAPTION; // Otherwise we want the MSTV captions stream
-			if (!memcmp(stream_type, stream_guid, 16) && num_streams < 32)
+			if (!memcmp(stream_type, stream_guid, 16) && num_streams < (int)(sizeof(video_streams) / sizeof(video_streams[0])))
 			{
 				video_streams[num_streams] = stream_id; // We keep a list of stream ids
 				num_streams++;				// Even though there should only be 1
@@ -589,7 +600,7 @@ LLONG get_data(struct lib_ccx_ctx *ctx, struct wtv_chunked_buffer *cb, struct de
 					dbg_print(CCX_DMT_PARSE, "Found DVB Teletext stream, stream_id: 0x%X\n", stream_id);
 					mprint("WTV: Found DVB Teletext stream (stream_id=0x%X)\n", stream_id);
 					mprint("     Note: WTV teletext uses Microsoft VBI format which may not decode correctly.\n");
-					if (num_teletext_streams < 32)
+					if (num_teletext_streams < (int)(sizeof(teletext_streams) / sizeof(teletext_streams[0])))
 					{
 						teletext_streams[num_teletext_streams] = stream_id;
 						num_teletext_streams++;
@@ -678,7 +689,7 @@ LLONG get_data(struct lib_ccx_ctx *ctx, struct wtv_chunked_buffer *cb, struct de
 		// will process what it can parse.
 		if (!memcmp(guid, WTV_DATA, 16) && check_teletext_stream_id(stream_id, teletext_streams, num_teletext_streams) && dec_ctx->timing->current_pts != 0)
 		{
-			if (len > 0xFFF7 || (size_t)len + 14 > BUFSIZE - data->len)
+			if (len > WTV_TELETEXT_MAX_PES_PAYLOAD || (size_t)len + WTV_TELETEXT_PES_HEADER_LEN > BUFSIZE - data->len)
 			{
 				mprint("\nWTV: teletext packet (%u bytes) exceeds PES or buffer limits.\n", len);
 				return CCX_EOF;
@@ -689,7 +700,7 @@ LLONG get_data(struct lib_ccx_ctx *ctx, struct wtv_chunked_buffer *cb, struct de
 
 			// WTV teletext data is raw VBI data, not PES-encapsulated.
 			// Wrap it in a PES header for the teletext decoder.
-			uint16_t pes_len = len + 8; // payload + header fields after length
+			uint16_t pes_len = len + WTV_TELETEXT_PES_EXT_LEN; // payload + header fields after length
 			int64_t pts = dec_ctx->timing->current_pts;
 
 			// Add PES header (14 bytes)
