@@ -1237,6 +1237,14 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 			sub->nb_data = 0;
 			break;
 		case CC_TEXT:
+			for (struct cc_subtitle *text_sub = sub; text_sub; text_sub = text_sub->next)
+			{
+				if (text_sub->type == CC_TEXT && text_sub->data)
+				{
+					censor_text_subtitle(context, text_sub->data);
+				}
+			}
+
 			switch (context->write_format)
 			{
 				case CCX_OF_SRT:
