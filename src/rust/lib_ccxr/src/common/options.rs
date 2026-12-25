@@ -629,7 +629,7 @@ impl Default for Options {
             subs_delay: Default::default(),
             cc_to_stdout: Default::default(),
             pes_header_to_stdout: Default::default(),
-            ignore_pts_jumps: Default::default(),
+            ignore_pts_jumps: true,
             multiprogram: Default::default(),
             out_interval: -1,
             segment_on_key_frames_only: Default::default(),

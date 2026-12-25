@@ -22,8 +22,20 @@ struct ParsedCState {
     teletext: ccx_s_teletext_config,
     file_buffer_size: i32,
     mpeg_clock_freq: i32,
-    cap_len: usize,
-    prof_len: usize,
+    cap_words: Vec<String>,
+    prof_words: Vec<String>,
+}
+
+/// Copy the words out of a C word list.
+///
+/// # Safety
+///
+/// `list.words` must point to `list.len` valid C strings, unless `list.len` is 0.
+unsafe fn words_of(list: *const word_list) -> Vec<String> {
+    let list = std::ptr::read(list);
+    (0..list.len)
+        .filter_map(|i| c_string(*list.words.add(i)))
+        .collect()
 }
 
 /// Run `args` (without the program name) the way `main()` does, and return a snapshot of the
@@ -56,8 +68,8 @@ fn parse_to_c_state(args: &[&str]) -> ParsedCState {
             teletext: std::ptr::read(&raw const tlt_config),
             file_buffer_size: crate::FILEBUFFERSIZE,
             mpeg_clock_freq: crate::MPEG_CLOCK_FREQ,
-            cap_len: crate::capitalization_list.len,
-            prof_len: crate::profane.len,
+            cap_words: words_of(&raw const crate::capitalization_list),
+            prof_words: words_of(&raw const crate::profane),
         }
     }
 }
@@ -652,11 +664,12 @@ fn test_word_files_reach_c() {
     use std::io::Write;
 
     let mut cap_file = tempfile::NamedTempFile::new().unwrap();
-    writeln!(cap_file, "OpenAI\nNASA").unwrap();
+    // None of these words are in the built-in lists, so they can only come from the files
+    writeln!(cap_file, "Zyxcorp\nQwertyville").unwrap();
     let cap_path = cap_file.path().to_str().unwrap();
 
     let mut prof_file = tempfile::NamedTempFile::new().unwrap();
-    writeln!(prof_file, "badword").unwrap();
+    writeln!(prof_file, "frobnicate").unwrap();
     let prof_path = prof_file.path().to_str().unwrap();
 
     let state = parse_to_c_state(&[
@@ -677,8 +690,26 @@ fn test_word_files_reach_c() {
         c_string(state.options.filter_profanity_file).as_deref(),
         Some(prof_path)
     );
-    assert!(state.cap_len >= 2);
-    assert!(state.prof_len >= 1);
+    for word in ["Zyxcorp", "Qwertyville"] {
+        assert!(
+            state.cap_words.iter().any(|w| w == word),
+            "{} was not loaded from the capitalization file",
+            word
+        );
+    }
+    assert!(
+        state.prof_words.iter().any(|w| w == "frobnicate"),
+        "the profanity file was not loaded"
+    );
+}
+
+#[test]
+#[serial]
+fn test_default_ignore_pts_jumps_reaches_c() {
+    // init_options() in ccx_common_option.c sets this to 1, and parsing must not undo it
+    let (code, options, _) = parse_to_c(&["input.ts"]);
+    assert_eq!(code, 0);
+    assert_eq!(options.ignore_pts_jumps, 1);
 }
 
 #[test]
