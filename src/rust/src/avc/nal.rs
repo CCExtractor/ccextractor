@@ -179,6 +179,9 @@ pub fn seq_parameter_set_rbsp(
         }
     } else {
         // Nothing needs to be parsed when pic_order_cnt_type == 2
+        if ctx.pic_order_cnt_type == 2 && unsafe { ccx_options.usepicorder != 0 } {
+            info!("H.264: --usepicorder requested, but pic_order_cnt_type=2 has no pic_order_cnt_lsb; falling back to PTS ordering.");
+        }
     }
 
     let tmp = q1.read_exp_golomb_unsigned()?;
@@ -366,6 +369,7 @@ pub unsafe fn slice_header(
 
     let mut bottom_field_flag: i64 = 0;
     let mut pic_order_cnt_lsb: i64 = -1;
+    let use_pic_order = ccx_options.usepicorder != 0 && (*dec_ctx.avc_ctx).pic_order_cnt_type == 0;
 
     let field_pic_flag: i64; // Moved here because it's needed for pic_order_cnt_type==2
 
@@ -450,7 +454,7 @@ pub unsafe fn slice_header(
     }
 
     // Ignore slice with same pic order or pts
-    if ccx_options.usepicorder != 0 {
+    if use_pic_order {
         if (*dec_ctx.avc_ctx).last_pic_order_cnt_lsb == pic_order_cnt_lsb {
             return Ok(());
         }
@@ -528,7 +532,7 @@ pub unsafe fn slice_header(
         (*dec_ctx.avc_ctx).lastminidx = (*dec_ctx.avc_ctx).minidx;
         (*dec_ctx.avc_ctx).minidx = 10000;
 
-        if ccx_options.usepicorder != 0 {
+        if use_pic_order {
             // Use pic_order_cnt_lsb
 
             // Make sure that current_index never wraps for curidx values that
@@ -553,7 +557,7 @@ pub unsafe fn slice_header(
         anchor_hdcc(dec_ctx, (*dec_ctx.avc_ctx).currref);
     }
 
-    let current_index = if ccx_options.usepicorder != 0 {
+    let current_index = if use_pic_order {
         // Use pic_order_cnt_lsb
         // Wrap (add max index value) current_index if needed.
         if (*dec_ctx.avc_ctx).currref as i64 - pic_order_cnt_lsb > (maxrefcnt / 2) as i64 {
@@ -609,7 +613,7 @@ pub unsafe fn slice_header(
         (*dec_ctx.avc_ctx).maxidx = current_index;
     }
 
-    if ccx_options.usepicorder != 0 {
+    if use_pic_order {
         // Calculate tref
         if (*dec_ctx.avc_ctx).lastmaxidx > 0 {
             (*dec_ctx.timing).current_tref = current_index - (*dec_ctx.avc_ctx).lastmaxidx - 1;
@@ -697,4 +701,84 @@ pub unsafe fn slice_header(
     (*dec_ctx.avc_ctx).cc_count = 0;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bindings::{avc_ctx, ccx_common_timing_ctx};
+    use lib_ccxr::util::log::{set_logger, CCExtractorLogger, DebugMessageMask, OutputTarget};
+
+    #[test]
+    fn slice_order_uses_pts_for_type_two() {
+        const CHILD: &str = "CCX_AVC_SLICE_ORDER_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "avc::nal::tests::slice_order_uses_pts_for_type_two",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        set_logger(CCExtractorLogger::new(
+            OutputTarget::Stdout,
+            DebugMessageMask::new(DebugMessageFlag::VERBOSE, DebugMessageFlag::VERBOSE),
+            false,
+        ))
+        .unwrap();
+
+        unsafe {
+            for (pic_order_cnt_type, usepicorder) in [(2, 1), (0, 1), (0, 0)] {
+                ccx_options.usepicorder = usepicorder;
+                let mut avc = avc_ctx {
+                    log2_max_frame_num: 4,
+                    log2_max_pic_order_cnt_lsb: 4,
+                    pic_order_cnt_type,
+                    frame_mbs_only_flag: 1,
+                    frame_num: -1,
+                    lastframe_num: -1,
+                    last_pic_order_cnt_lsb: -1,
+                    last_slice_pts: -1,
+                    minidx: 10000,
+                    lastminidx: 10000,
+                    lastmaxidx: -1,
+                    ..Default::default()
+                };
+                let mut timing = ccx_common_timing_ctx::default();
+                let mut decoder = lib_cc_decode {
+                    avc_ctx: &mut avc,
+                    timing: &mut timing,
+                    ..Default::default()
+                };
+                let mut encoder = encoder_ctx::default();
+                let mut subtitle = cc_subtitle::default();
+                for (pts, poc) in [(90000, 0), (93000, 0), (93000, 1)] {
+                    timing.current_pts = pts;
+                    // first_mb_in_slice, slice_type and pic_parameter_set_id are zero.
+                    let mut header = [0xe0, poc << 5];
+                    slice_header(
+                        &mut encoder,
+                        &mut decoder,
+                        &mut header,
+                        &AvcNalType::CodedSliceNonIdrPicture1,
+                        &mut subtitle,
+                    )
+                    .unwrap();
+                }
+                assert_eq!(decoder.frames_since_last_gop, 2);
+                if pic_order_cnt_type == 2 || usepicorder == 0 {
+                    assert_eq!(avc.last_slice_pts, 93000);
+                    assert_eq!(avc.last_pic_order_cnt_lsb, -1);
+                } else {
+                    assert_eq!(avc.last_pic_order_cnt_lsb, 1);
+                    assert_eq!(avc.last_slice_pts, -1);
+                }
+            }
+        }
+    }
 }
