@@ -6,6 +6,7 @@ use std::os::unix::prelude::{FromRawFd, IntoRawFd};
 use std::os::windows::io::{FromRawHandle, IntoRawHandle};
 use std::{fs::File, io::Write};
 
+use super::timing::get_scc_time_str;
 use crate::{bindings::*, utils::is_true};
 
 use log::{debug, warn};
@@ -74,9 +75,18 @@ impl<'a> Writer<'a> {
             if let Err(err) = self.write_sami_footer() {
                 warn!("{err}");
             }
+        } else if self.write_format == ccx_output_format::CCX_OF_SCC && self.old_cc_time_end != 0 {
+            if let Err(err) = self.write_scc_clear() {
+                warn!("{err}");
+            }
         } else {
             debug!("dtvcc_write_done: no handling required");
         }
+    }
+    /// Clears the last caption from the screen at the time it ends, in SCC format
+    pub fn write_scc_clear(&mut self) -> Result<(), String> {
+        let time = ccx_boundary_time::get_time(self.old_cc_time_end as i64);
+        self.write_to_file(format!("{}\t942c 942c \n\n", get_scc_time_str(time)).as_bytes())
     }
     /// Writes the footer according to the SAMI format
     pub fn write_sami_footer(&mut self) -> Result<(), String> {

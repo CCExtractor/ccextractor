@@ -896,6 +896,7 @@ impl dtvcc_service_decoder {
                 encoder.no_bom,
                 end_frame,
             );
+            writer.old_cc_time_end = tv.old_cc_time_end;
             // As in the C writer: an output file that can't be created is a
             // fatal error (e.g. -o /dev/null makes it /dev/null.p1.svc01.srt).
             if let Err(err) = tv.writer_output(&mut writer) {
@@ -904,6 +905,7 @@ impl dtvcc_service_decoder {
                     "[CEA-708] Failed to open output file: {}\n", err
                 );
             }
+            tv.old_cc_time_end = writer.old_cc_time_end;
             tv.clear();
         }
     }
@@ -1234,7 +1236,9 @@ impl dtvcc_service_decoder {
                 encoder.no_bom,
                 end_frame,
             );
+            writer.old_cc_time_end = tv.old_cc_time_end;
             writer.write_done();
+            tv.old_cc_time_end = 0;
         }
     }
 }

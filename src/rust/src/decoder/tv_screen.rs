@@ -3,7 +3,6 @@
 //! TV screen contains the captions to be displayed.
 //! Captions are added to TV screen from a window when any of DSW, HDW, TGW, DLW or CR commands are received  
 
-use std::cmp::Ordering;
 #[cfg(unix)]
 use std::os::unix::prelude::IntoRawFd;
 #[cfg(windows)]
@@ -493,41 +492,24 @@ impl dtvcc_tv_screen {
         let time_ms_show = self.time_ms_show + writer.subs_delay;
         let time_ms_hide = self.time_ms_hide + writer.subs_delay;
 
-        if writer.old_cc_time_end == 0 {
-            writer.old_cc_time_end = time_ms_show as i32;
-        }
-
-        let mut buf = String::new();
-        let mut time_show = ccx_boundary_time::get_time(time_ms_show);
-        let time_end = ccx_boundary_time::get_time(time_ms_hide);
         // One frame duration in milliseconds (truncated like the C path)
         let one_frame_ms =
             unsafe { (1000.0 / lib_ccxr::time::units::scc_frame_rate(current_fps)) as i64 };
+        let mut time_show = ccx_boundary_time::get_time(time_ms_show);
+        // Correct the frame delay
+        time_show.time_in_ms -= one_frame_ms;
 
-        // Caption overlapping situation
-        match writer.old_cc_time_end.cmp(&(time_show.time_in_ms as i32)) {
-            Ordering::Greater => {
-                // Correct the frame delay
-                time_show.time_in_ms -= one_frame_ms;
-                buf.push_str(&(get_scc_time_str(time_show) + "\t942c 942c ").to_owned());
-                // Clear the buffer and start pop on caption
-                buf.push_str("94ae 94ae 9420 9420");
-            }
-            Ordering::Less => {
-                // Clear the screen for new caption
-                let time_to_display = ccx_boundary_time::get_time(writer.old_cc_time_end as i64);
-                buf.push_str(&(get_scc_time_str(time_to_display) + "\t942c 942c \n\n").to_owned());
-                // Correct the frame delay
-                time_show.time_in_ms -= one_frame_ms;
-                // Clear the buffer and start pop on caption in new time
-                buf.push_str(&(get_scc_time_str(time_show) + "\t94ae 94ae 9420 9420").to_owned());
-            }
-            Ordering::Equal => {
-                time_show.time_in_ms -= one_frame_ms;
-                buf.push_str(
-                    &(get_scc_time_str(time_show) + "\t942c 942c 94ae 94ae 9420 9420").to_owned(),
-                );
-            }
+        let mut buf = String::new();
+        let previous_time_hide = writer.old_cc_time_end as i64;
+        if previous_time_hide != 0 && previous_time_hide < time_show.time_in_ms {
+            // There is a gap: clear the previous caption when it ends
+            writer.write_scc_clear()?;
+            buf.push_str(&get_scc_time_str(time_show));
+            buf.push_str("\t94ae 94ae 9420 9420");
+        } else {
+            // Clear the previous caption and the buffer, and start pop on caption
+            buf.push_str(&get_scc_time_str(time_show));
+            buf.push_str("\t942c 942c 94ae 94ae 9420 9420");
         }
 
         let total_subtitle_count = self.count_captions_lines_scc();
@@ -563,7 +545,7 @@ impl dtvcc_tv_screen {
         buf.push_str("942f 942f \n\n");
         writer.write_to_file(buf.as_bytes())?;
 
-        writer.old_cc_time_end = time_end.time_in_ms as i32;
+        writer.old_cc_time_end = time_ms_hide as i32;
         Ok(())
     }
 
@@ -994,6 +976,75 @@ mod test {
             "header must not be repeated: {:?}",
             output
         );
+    }
+
+    /// Writes a caption that starts at 5000 ms, after one that ended at `previous_time_hide`.
+    #[cfg(unix)]
+    fn write_scc_after_caption(previous_time_hide: i32) -> String {
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::io::AsRawFd;
+        use tempfile::tempfile;
+
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.cc_count = 2;
+        screen.time_ms_show = 5000;
+        screen.time_ms_hide = 7000;
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+        let mut temp_file = tempfile().expect("Failed to create temp file");
+        writer_ctx.fd = temp_file.as_raw_fd();
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            0,
+            ccx_output_format::CCX_OF_SCC,
+            &mut writer_ctx,
+            0,
+            &transcript_settings,
+            0,
+            b"\r\n",
+        );
+        writer.old_cc_time_end = previous_time_hide;
+        screen.write_scc(&mut writer).unwrap();
+        writer.write_done();
+
+        temp_file.seek(SeekFrom::Start(0)).unwrap();
+        let mut output = String::new();
+        temp_file.read_to_string(&mut output).unwrap();
+        output
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_scc_clears_caption_before_gap_and_at_end() {
+        let output = write_scc_after_caption(3000);
+        assert!(
+            output.starts_with("00:00:03:00\t942c 942c \n\n"),
+            "{:?}",
+            output
+        );
+        assert!(output.contains("\t94ae 94ae 9420 9420 "), "{:?}", output);
+        assert!(
+            output.ends_with("\n\n00:00:07:00\t942c 942c \n\n"),
+            "{:?}",
+            output
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_scc_no_extra_clear_without_gap() {
+        // The next caption starts 1 ms later, so its own line clears the screen
+        let output = write_scc_after_caption(4999);
+        assert!(
+            output.contains("\t942c 942c 94ae 94ae 9420 9420 "),
+            "{:?}",
+            output
+        );
+        assert_eq!(output.matches("942c 942c").count(), 2, "{:?}", output);
     }
 
     #[test]
