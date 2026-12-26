@@ -559,7 +559,9 @@ static void telx_add_sub_text(struct cc_subtitle *sub, char *text, uint64_t show
 	LLONG start = (LLONG)show_timestamp + ccx_options.subs_delay;
 	LLONG end = (LLONG)hide_timestamp + ccx_options.subs_delay;
 	if (start < 0 || end <= 0)
+	{
 		return; // The delay moved it before the start of the file, so skip it like CEA-608 does
+	}
 
 	add_cc_sub_text(sub, text, start, end, info, "TLT", CCX_ENC_UTF_8);
 
