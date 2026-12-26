@@ -173,14 +173,43 @@ void dtvcc_write_row(dtvcc_writer_ctx *writer, dtvcc_service_decoder *decoder, i
 
 		pen_color = tv->pen_colors[row_index][i];
 		pen_attribs = tv->pen_attribs[row_index][i];
-		if (i < first)
+		unsigned short sym = (i < first) ? ' ' : tv->chars[row_index][i].sym;
+
+		if (writer->cd != (iconv_t)-1)
 		{
-			size_t size = write_utf16_char(' ', buf + buf_len);
+			// Keep UTF-16BE input for iconv conversion below.
+			size_t size = write_utf16_char(sym, buf + buf_len);
 			buf_len += size;
+		}
+		else if (encoder->encoding == CCX_ENC_UTF_8)
+		{
+			if (sym < 0x80)
+			{
+				buf[buf_len++] = (char)sym;
+			}
+			else if (sym < 0x800)
+			{
+				buf[buf_len++] = (char)(0xC0 | (sym >> 6));
+				buf[buf_len++] = (char)(0x80 | (sym & 0x3F));
+			}
+			else if (sym >= 0xD800 && sym <= 0xDFFF)
+			{
+				buf[buf_len++] = '?';
+			}
+			else
+			{
+				buf[buf_len++] = (char)(0xE0 | (sym >> 12));
+				buf[buf_len++] = (char)(0x80 | ((sym >> 6) & 0x3F));
+				buf[buf_len++] = (char)(0x80 | (sym & 0x3F));
+			}
+		}
+		else if (encoder->encoding == CCX_ENC_LATIN_1)
+		{
+			buf[buf_len++] = (sym <= 0xFF) ? (char)sym : '?';
 		}
 		else
 		{
-			size_t size = write_utf16_char(tv->chars[row_index][i].sym, buf + buf_len);
+			size_t size = write_utf16_char(sym, buf + buf_len);
 			buf_len += size;
 		}
 	}

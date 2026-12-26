@@ -237,8 +237,31 @@ impl dtvcc_tv_screen {
             pen_attribs = self.pen_attribs[row_index][i];
             if i < first {
                 buf.push(b' ');
+            } else if writer.writer_ctx.cd != (-1_isize) as iconv_t {
+                // Keep raw bytes matching writer_ctx.charset for encoding_rs conversion below.
+                write_char(&self.chars[row_index][i], &mut buf, use_utf16);
             } else {
-                write_char(&self.chars[row_index][i], &mut buf, use_utf16)
+                let sym = self.chars[row_index][i].sym;
+                match writer.encoding {
+                    ccx_encoding_type_CCX_ENC_UTF_8 => {
+                        if let Some(ch) = char::from_u32(u32::from(sym)) {
+                            let mut tmp = [0u8; 4];
+                            buf.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
+                        } else {
+                            write_char(&self.chars[row_index][i], &mut buf, use_utf16);
+                        }
+                    }
+                    ccx_encoding_type_CCX_ENC_LATIN_1 => {
+                        if sym <= 0xFF {
+                            buf.push(sym as u8);
+                        } else {
+                            buf.push(b'?');
+                        }
+                    }
+                    _ => {
+                        write_char(&self.chars[row_index][i], &mut buf, use_utf16);
+                    }
+                }
             }
         }
         // there can be unclosed tags or colors after the last symbol in a row
@@ -823,6 +846,7 @@ mod test {
             &transcript_settings,
             0,
             b"\r\n",
+            ccx_encoding_type_CCX_ENC_UTF_8,
         );
         screen.write(&mut writer);
 
@@ -897,6 +921,7 @@ mod test {
             &transcript_settings,
             0,
             b"\r\n",
+            ccx_encoding_type_CCX_ENC_UTF_8,
         );
 
         screen
@@ -944,6 +969,7 @@ mod test {
             &transcript_settings,
             0,
             b"\r\n",
+            ccx_encoding_type_CCX_ENC_UTF_8,
         );
 
         // This should succeed without error (fd is valid, not -1)
@@ -980,6 +1006,7 @@ mod test {
             &transcript_settings,
             0,
             b"\r\n",
+            ccx_encoding_type_CCX_ENC_UTF_8,
         );
 
         // This should return an error, not panic
@@ -1019,6 +1046,7 @@ mod test {
             &transcript_settings,
             0,
             b"\r\n",
+            ccx_encoding_type_CCX_ENC_UTF_8,
         );
 
         let err = screen
@@ -1026,5 +1054,80 @@ mod test {
             .expect_err("creating a file over a directory must fail");
         assert!(err.contains(&path), "error should name the file: {}", err);
         assert_eq!(writer_ctx.fd, -1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_row_encoding_utf8_and_latin1() {
+        use std::ffi::CString;
+        use std::fs::File;
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::io::{FromRawFd, IntoRawFd};
+        use tempfile::tempfile;
+
+        let run = |syms: &[u16], encoding: ccx_encoding_type, charset: Option<&str>| -> Vec<u8> {
+            let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+            for (i, &sym) in syms.iter().enumerate() {
+                screen.chars[0][i] = dtvcc_symbol { sym, init: 1 };
+            }
+
+            let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+            let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+            let temp_file = tempfile().expect("Failed to create temp file");
+            writer_ctx.fd = temp_file.into_raw_fd();
+
+            let charset_c = charset.map(|c| CString::new(c).unwrap());
+            if let Some(ref c) = charset_c {
+                writer_ctx.charset = c.as_ptr() as *mut _;
+                writer_ctx.cd = 0 as iconv_t; // != -1 enables charset decode path
+            } else {
+                writer_ctx.charset = std::ptr::null_mut();
+                writer_ctx.cd = (-1_isize) as iconv_t;
+            }
+
+            let mut counter = 0u32;
+            let mut writer = Writer::new(
+                &mut counter,
+                0,
+                ccx_output_format::CCX_OF_SRT,
+                &mut writer_ctx,
+                1,
+                &transcript_settings,
+                0,
+                b"\r\n",
+                encoding,
+            );
+
+            screen
+                .write_row(&mut writer, 0, false)
+                .expect("write_row failed");
+
+            let mut file = unsafe { File::from_raw_fd(writer_ctx.fd) };
+            file.seek(SeekFrom::Start(0)).unwrap();
+            let mut out = Vec::new();
+            file.read_to_end(&mut out).unwrap();
+            out
+        };
+
+        let voce = [b'v' as u16, b'o' as u16, b'c' as u16, 0x00EA];
+        assert_eq!(
+            run(&voce, ccx_encoding_type_CCX_ENC_UTF_8, None),
+            b"voc\xc3\xaa"
+        );
+        assert_eq!(
+            run(&voce, ccx_encoding_type_CCX_ENC_LATIN_1, None),
+            b"voc\xea"
+        );
+        assert_eq!(
+            run(&voce, ccx_encoding_type_CCX_ENC_UTF_8, Some("ISO-8859-1")),
+            b"voc\xc3\xaa"
+        );
+
+        let euro = [0x20ACu16];
+        assert_eq!(
+            run(&euro, ccx_encoding_type_CCX_ENC_UTF_8, None),
+            b"\xe2\x82\xac"
+        );
+        assert_eq!(run(&euro, ccx_encoding_type_CCX_ENC_LATIN_1, None), b"?");
     }
 }
