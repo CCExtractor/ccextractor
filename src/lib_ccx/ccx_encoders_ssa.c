@@ -81,12 +81,6 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 	unsigned char *unescaped = (unsigned char *)malloc(len * 2 + 1);
 	if (!unescaped)
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_stringz_as_ssa() - not enough memory for unescaped buffer.\n");
-	unsigned char *el = (unsigned char *)malloc(len * 3 + 1); // Be generous
-	if (!el)
-	{
-		free(unescaped);
-		fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_stringz_as_ssa() - not enough memory for el buffer.\n");
-	}
 	int pos_r = 0;
 	int pos_w = 0;
 	// Scan for \n in the string and replace it with a 0
@@ -157,6 +151,14 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 		unescaped[pos_w++] = string[pos_r++];
 	}
 	unescaped[pos_w] = 0;
+	unsigned char *el = (unsigned char *)malloc((size_t)pos_w * 2 + 1); // encode_line writes up to 2 bytes per char (UTF-16LE) + NUL
+	if (!el)
+	{
+		free(unescaped);
+		fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_stringz_as_ssa() - not enough memory for el buffer.\n");
+	}
+	unsigned char newline_buf[5]; // UTF-16LE "\\N" (4 bytes) + NUL
+	unsigned int newline_len = encode_line(context, newline_buf, (unsigned char *)"\\N");
 	// Now read the unescaped string (now several string'z and write them)
 	unsigned char *begin = unescaped;
 	while (begin < unescaped + pos_w)
@@ -168,7 +170,7 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 			dbg_print(CCX_DMT_DECODER_608, "%s\n", context->subline);
 		}
 		write_wrapped(context->out->fh, el, u);
-		write_wrapped(context->out->fh, "\\N", 2);
+		write_wrapped(context->out->fh, newline_buf, newline_len);
 		begin += strlen((const char *)begin) + 1;
 	}
 
