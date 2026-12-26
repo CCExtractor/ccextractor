@@ -2110,7 +2110,9 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	// get_encoder_by_pn() never creates an encoder, so no new output file is opened.
 	struct encoder_ctx *enc_ctx = get_encoder_by_pn(ctx, 0);
 	if (enc_ctx && enc_ctx->cea_708_counter)
+	{
 		got_output = 1;
+	}
 
 	matroska_free_all(mkv_ctx);
 
