@@ -431,7 +431,9 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 					   again until N seconds pass without any; sleeping here instead would let a
 					   busy stream overflow the socket buffer once data comes back. */
 					if (time(NULL) <= seconds + ccx_options.live_stream)
+					{
 						continue;
+					}
 					ccx_options.live_stream = 0;
 				}
 				if (i == 0)
@@ -461,7 +463,9 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 					}
 				}
 				else if (ccx_options.input_source == CCX_DS_NETWORK && seconds)
+				{
 					time(&seconds); // Data arrived: restart the --stream N countdown
+				}
 				ctx->filebuffer_pos = keep;
 				ctx->bytesinbuffer = (int)i + keep;
 				ready = i;
