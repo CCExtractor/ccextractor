@@ -10,6 +10,7 @@
 
 #ifdef _MSC_VER
 #define strcasecmp stricmp
+#define strncasecmp strnicmp
 #endif
 
 // userdefined rgb color
@@ -88,6 +89,35 @@ void censor_word(size_t index, unsigned char *word)
 	memset(word, 0x98, strlen(profane.words[index])); // 0x98 is the asterisk in EIA-608
 }
 
+// The tokenizers below split lines at these characters, so an entry that contains one
+// (such as "United States" or "O'Brien") never equals a single token. Look for it in the whole line.
+static void match_entries_with_delimiters(unsigned char *line, struct word_list *list, const char *delim, void (*modification)(size_t, unsigned char *))
+{
+	size_t line_len = strlen((char *)line);
+
+	for (size_t i = 0; i < list->len; i++)
+	{
+		const char *entry = list->words[i];
+		size_t entry_len = strlen(entry);
+
+		if (strpbrk(entry, delim) == NULL)
+		{
+			continue;
+		}
+
+		for (size_t start = 0; start + entry_len <= line_len; start++)
+		{
+			size_t end = start + entry_len;
+			int whole_words = (start == 0 || strchr(delim, line[start - 1])) && strchr(delim, line[end]);
+
+			if (whole_words && strncasecmp((char *)line + start, entry, entry_len) == 0)
+			{
+				modification(i, line + start);
+			}
+		}
+	}
+}
+
 void call_function_if_match(unsigned char *line, struct word_list *list, void (*modification)(size_t, unsigned char *))
 {
 	unsigned char delim[64] = {
@@ -120,6 +150,8 @@ void call_function_if_match(unsigned char *line, struct word_list *list, void (*
 		} while ((c = strtok(NULL, delim)) != NULL);
 	}
 	free(line_token);
+
+	match_entries_with_delimiters(line, list, (char *)delim, modification);
 }
 
 void telx_correct_case(char *sub_line)
@@ -158,6 +190,8 @@ void telx_correct_case(char *sub_line)
 		}
 	} while ((c = strtok(NULL, delim)) != NULL);
 	free(line);
+
+	match_entries_with_delimiters((unsigned char *)sub_line, &capitalization_list, delim, capitalize_word);
 }
 
 int is_all_caps(struct encoder_ctx *context, int line_num, struct eia608_screen *data)
