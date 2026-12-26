@@ -427,7 +427,7 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block_additions(
 
 	// gets WebVTT track
 	int sub_track_index = mkv_ctx->block_index;
-	if (sub_track_index == 0)
+	if (sub_track_index < 0)
 	{
 		set_bytes(file, pos + len);
 		return NULL;
@@ -498,6 +498,7 @@ void parse_segment_cluster_block_group(struct matroska_ctx *mkv_ctx, ULLONG clus
 	struct matroska_sub_sentence *new_sentence;
 	struct matroska_sub_sentence **sentence_list = NULL;
 	int sentence_count = 0;
+	mkv_ctx->block_index = -1; // no subtitle block in this group yet
 
 	uint32_t code = 0;
 	int code_len = 0;
