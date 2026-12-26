@@ -331,6 +331,7 @@ struct lib_cc_decode *update_decoder_list(struct lib_ccx_ctx *ctx);
 
 struct encoder_ctx *update_encoder_list_cinfo(struct lib_ccx_ctx *ctx, struct cap_info *cinfo);
 struct encoder_ctx *update_encoder_list(struct lib_ccx_ctx *ctx);
+int apply_extraction_options_to_text(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub);
 struct encoder_ctx *get_encoder_by_pn(struct lib_ccx_ctx *ctx, int pn);
 int process_non_multiprogram_general_loop(struct lib_ccx_ctx *ctx,
 					  struct demuxer_data **datalist,
