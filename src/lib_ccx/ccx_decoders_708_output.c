@@ -742,7 +742,9 @@ void dtvcc_writer_output(dtvcc_writer_ctx *writer, dtvcc_service_decoder *decode
 		ccx_common_logging.debug_ftn(CCX_DMT_708, "[CEA-708] "
 							  "dtvcc_writer_output: creating %s\n",
 					     writer->filename);
-		writer->fd = open(writer->filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
+		// Like init_write(): with --append, add to an existing file instead of replacing it
+		int open_mode = ccx_options.enc_cfg.append_mode ? O_APPEND : O_TRUNC;
+		writer->fd = open(writer->filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
 		if (writer->fd == -1)
 		{
 			ccx_common_logging.fatal_ftn(
