@@ -269,6 +269,21 @@ pub unsafe fn processmp4_rust(ctx: *mut lib_ccx_ctx, path: &CStr, sub: *mut cc_s
     );
     mprint_text(summary.as_ptr() as *const c_char);
 
+    // Same precedence as the GPAC path (mp4.c): a dedicated caption track wins
+    // over captions carried in the video, unless --mp4vidtrack asks for the video.
+    let mp4vidtrack = (*ctx).mp4_cfg.mp4vidtrack() != 0;
+    let has_caption_track = tracks.iter().any(|t| {
+        matches!(
+            t.track_type,
+            TrackType::Cea608 | TrackType::Cea708 | TrackType::Tx3g
+        )
+    });
+    tracks.retain(|t| match t.track_type {
+        TrackType::AvcH264 | TrackType::HevcH265 => !has_caption_track || mp4vidtrack,
+        TrackType::Cea608 | TrackType::Cea708 | TrackType::Tx3g => !(avc_count > 0 && mp4vidtrack),
+        TrackType::DvdSub => true,
+    });
+
     if tracks.is_empty() {
         let msg = b"No processable tracks found\n\0";
         mprint_text(msg.as_ptr() as *const c_char);
