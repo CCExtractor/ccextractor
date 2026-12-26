@@ -763,24 +763,77 @@ static int init_output_ctx(struct encoder_ctx *ctx, struct encoder_cfg *cfg)
 	return EXIT_OK;
 }
 
+static struct encoder_output_state get_output_state(const struct encoder_ctx *ctx)
+{
+	struct encoder_output_state state = {
+	    .srt_counter = ctx->srt_counter,
+	    .wrote_webvtt_header = ctx->wrote_webvtt_header,
+	    .wrote_ccd_channel_header = ctx->wrote_ccd_channel_header,
+	    .startcredits_displayed = ctx->startcredits_displayed,
+	    .new_sentence = ctx->new_sentence,
+	    .last_displayed_subs_ms = ctx->last_displayed_subs_ms,
+	    .scc_last_transmission_end = ctx->scc_last_transmission_end,
+	    .scc_last_display_end = ctx->scc_last_display_end,
+	};
+	return state;
+}
+
+static void set_output_state(struct encoder_ctx *ctx, const struct encoder_output_state *state)
+{
+	ctx->srt_counter = state->srt_counter;
+	ctx->wrote_webvtt_header = state->wrote_webvtt_header;
+	ctx->wrote_ccd_channel_header = state->wrote_ccd_channel_header;
+	ctx->startcredits_displayed = state->startcredits_displayed;
+	ctx->new_sentence = state->new_sentence;
+	ctx->last_displayed_subs_ms = state->last_displayed_subs_ms;
+	ctx->scc_last_transmission_end = state->scc_last_transmission_end;
+	ctx->scc_last_display_end = state->scc_last_display_end;
+}
+
+// The writers use ctx->out, so point it at the field 2 file while that file is written.
+// Every call must be followed by end_field_2_output().
+static struct encoder_output_state begin_field_2_output(struct encoder_ctx *ctx)
+{
+	struct encoder_output_state field_1_state = get_output_state(ctx);
+	set_output_state(ctx, &ctx->field_2_state);
+	ctx->out++;
+	return field_1_state;
+}
+
+static void end_field_2_output(struct encoder_ctx *ctx, const struct encoder_output_state *field_1_state)
+{
+	ctx->out--;
+	ctx->field_2_state = get_output_state(ctx);
+	set_output_state(ctx, field_1_state);
+}
+
+static void finish_output(struct encoder_ctx *ctx, LLONG current_fts)
+{
+	if (ctx->out->fh == -1)
+	{
+		return; // No file was opened, so there is nothing to finish
+	}
+	if (ctx->end_credits_text != NULL)
+	{
+		try_to_add_end_credits(ctx, ctx->out, current_fts);
+	}
+	write_subtitle_file_footer(ctx, ctx->out);
+}
+
 /**
  * @param current_fts used while calculating window for end credits
  */
 void dinit_encoder(struct encoder_ctx **arg, LLONG current_fts)
 {
 	struct encoder_ctx *ctx = *arg;
-	int i;
 	if (!ctx)
 		return;
-	for (i = 0; i < ctx->nb_out; i++)
+	finish_output(ctx, current_fts);
+	if (ctx->nb_out == 2)
 	{
-		if (ctx->out[i].fh == -1)
-		{
-			continue; // No file was opened, so there is nothing to finish
-		}
-		if (ctx->end_credits_text != NULL)
-			try_to_add_end_credits(ctx, ctx->out + i, current_fts);
-		write_subtitle_file_footer(ctx, ctx->out + i);
+		struct encoder_output_state field_1_state = begin_field_2_output(ctx);
+		finish_output(ctx, current_fts);
+		end_field_2_output(ctx, &field_1_state);
 	}
 
 	// Clean up teletext multi-page output files (issue #665)
@@ -905,6 +958,7 @@ struct encoder_ctx *init_encoder(struct encoder_cfg *opt)
 	ctx->endcreditsforatmost = opt->endcreditsforatmost;
 
 	ctx->new_sentence = 1; // Capitalize next letter?
+	ctx->field_2_state.new_sentence = 1;
 	if (opt->line_terminator_lf)
 		ctx->encoded_crlf_length = encode_line(ctx, ctx->encoded_crlf, (unsigned char *)"\n");
 	else
@@ -1075,6 +1129,13 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 					data->end_time += utc_refvalue * 1000;
 				}
 
+				int use_field_2_output = context->nb_out == 2 && data->my_field == 2;
+				struct encoder_output_state field_1_state;
+				if (use_field_2_output)
+				{
+					field_1_state = begin_field_2_output(context);
+				}
+
 				for (int i = 0; i < CCX_DECODER_608_SCREEN_ROWS; ++i)
 					correct_spelling_and_censor_words(context, data->characters[i], CCX_DECODER_608_SCREEN_WIDTH);
 
@@ -1141,6 +1202,11 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 				}
 				if (wrote_something)
 					context->last_displayed_subs_ms = data->end_time;
+
+				if (use_field_2_output)
+				{
+					end_field_2_output(context, &field_1_state);
+				}
 
 				if (context->gui_mode_reports)
 					write_cc_buffer_to_gui(sub->data, context);
