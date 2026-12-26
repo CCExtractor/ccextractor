@@ -855,8 +855,6 @@ pub struct TeletextContext<'a> {
     new_sentence: bool,
 
     g0_charset: G0Charset,
-
-    de_ctr: i32, // a keeps count of packets with flag subtitle ON and data packets
 }
 
 impl<'a> TeletextContext<'a> {
@@ -894,7 +892,6 @@ impl<'a> TeletextContext<'a> {
             sentence_cap: false,
             new_sentence: false,
             g0_charset: G0Charset::new(config.verbose),
-            de_ctr: 0,
         }
     }
 
@@ -1365,7 +1362,6 @@ impl<'a> TeletextContext<'a> {
             // FIXME: Well, this is not ETS 300 706 kosher, however we are interested in EBU_TELETEXT_SUBTITLE only
             if (self.transmission_mode == TransmissionMode::Parallel)
                 && (data_unit != DataUnit::EbuTeletextSubtitle)
-                && !(self.de_ctr != 0 && flag_subtitle && self.receiving_data)
             {
                 return;
             }
@@ -1378,15 +1374,11 @@ impl<'a> TeletextContext<'a> {
                         && (m == self.config.page.get().magazine())))
             {
                 self.receiving_data = false;
-                if !(self.de_ctr != 0 && flag_subtitle) {
-                    return;
-                }
+                return;
             }
 
             // Page transmission is terminated, however now we are waiting for our new page
-            if page_number != self.config.page.get()
-                && !(self.de_ctr != 0 && flag_subtitle && self.receiving_data)
-            {
+            if page_number != self.config.page.get() {
                 return;
             }
 
@@ -1409,7 +1401,6 @@ impl<'a> TeletextContext<'a> {
                 if let Some(sub) = self.process_page(capitalization_list) {
                     subtitles.push(sub);
                 }
-                self.de_ctr = 0;
             }
 
             self.page_buffer.show_timestamp = timestamp;
@@ -1445,7 +1436,6 @@ impl<'a> TeletextContext<'a> {
                 }
             }
             self.page_buffer.tainted = true;
-            self.de_ctr -= 1;
         } else if (m == self.config.page.get().magazine()) && (y == 26) && self.receiving_data {
             // ETS 300 706, chapter 12.3.2: X/26 definition
             let mut x26_row: u8 = 0;
@@ -1895,6 +1885,27 @@ mod tests {
             &mut subtitles,
         );
         assert_eq!(texts(&subtitles), vec![("HELLO".to_string(), 2000, 4001)]);
+    }
+
+    #[test]
+    fn test_parallel_header_from_other_magazine_keeps_page() {
+        init_logger();
+        // In parallel mode a subtitle header from another magazine doesn't end our page, even
+        // after our page received rows (as telxcc.c since #2427)
+        let config = config(0x777, OutputFormat::SmpteTt);
+        let mut ctx = TeletextContext::new(&config);
+        let mut subtitles = Vec::new();
+        feed(
+            &mut ctx,
+            &[
+                (1000, header(0x777, false)),
+                (1000, row(0x777, 22, "HELLO")),
+                (1040, header(0x333, false)),
+                (3000, header(0x777, false)),
+            ],
+            &mut subtitles,
+        );
+        assert_eq!(texts(&subtitles), vec![("HELLO".to_string(), 1000, 3001)]);
     }
 
     #[test]
