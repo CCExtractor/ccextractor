@@ -100,6 +100,14 @@ boolean mcc_encode_cc_data(struct encoder_ctx *enc_ctx, struct lib_cc_decode *de
 	ASSERT(enc_ctx);
 	ASSERT(dec_ctx);
 
+	// No file is opened when only CEA-708 services are extracted (-svc).
+	// Still record that caption data was seen, as writing it would.
+	if (enc_ctx->out->fh == -1)
+	{
+		dec_ctx->saw_caption_block = CCX_TRUE;
+		return true;
+	}
+
 	struct ccx_mcc_caption_time caption_time = convert_to_caption_time(enc_ctx->timing->fts_now + enc_ctx->timing->fts_global);
 
 	if (enc_ctx->header_printed_flag == CCX_FALSE)

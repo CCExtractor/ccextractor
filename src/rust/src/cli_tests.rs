@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use serial_test::serial;
 
 use crate::bindings::*;
-use crate::{ccx_options, ccxr_parse_parameters, tlt_config};
+use crate::{ccx_options, ccxr_parse_parameters, tlt_config, usercolor_rgb};
 
 /// `ccxr_parse_parameters` writes to global C state, so these tests must not run concurrently.
 static PARSE_LOCK: Mutex<()> = Mutex::new(());
@@ -20,6 +20,7 @@ struct ParsedCState {
     code: i32,
     options: ccx_s_options,
     teletext: ccx_s_teletext_config,
+    usercolor_rgb: [u8; 8],
     file_buffer_size: i32,
     mpeg_clock_freq: i32,
     cap_words: Vec<String>,
@@ -61,11 +62,13 @@ fn parse_to_c_state(args: &[&str]) -> ParsedCState {
         crate::MPEG_CLOCK_FREQ = 90_000;
         crate::capitalization_list = std::mem::zeroed();
         crate::profane = std::mem::zeroed();
+        usercolor_rgb = [0; 8];
         let code = ccxr_parse_parameters(argv.len() as _, argv.as_mut_ptr());
         ParsedCState {
             code,
             options: std::ptr::read(&raw const ccx_options),
             teletext: std::ptr::read(&raw const tlt_config),
+            usercolor_rgb: std::ptr::read(&raw const usercolor_rgb),
             file_buffer_size: crate::FILEBUFFERSIZE,
             mpeg_clock_freq: crate::MPEG_CLOCK_FREQ,
             cap_words: words_of(&raw const crate::capitalization_list),
@@ -77,6 +80,13 @@ fn parse_to_c_state(args: &[&str]) -> ParsedCState {
 fn parse_to_c(args: &[&str]) -> (i32, ccx_s_options, ccx_s_teletext_config) {
     let state = parse_to_c_state(args);
     (state.code, state.options, state.teletext)
+}
+
+fn parse_to_c_with_usercolor(
+    args: &[&str],
+) -> (i32, ccx_s_options, ccx_s_teletext_config, [u8; 8]) {
+    let state = parse_to_c_state(args);
+    (state.code, state.options, state.teletext, state.usercolor_rgb)
 }
 
 /// The C string `ptr` points to, or `None` if it is null.
@@ -219,6 +229,39 @@ fn cases() -> Vec<Case> {
         case(&[&["--mkv"], &["-mkv"]], |o, _| {
             o.demux_cfg.auto_stream == ccx_stream_mode_enum_CCX_SM_MKV as _
         }),
+        case(
+            &[
+                &["--datastreamtype", "0x24"],
+                &["--datastreamtype=0x24"],
+                &["--datastreamtype", "36"],
+                &["-datastreamtype", "0x24"],
+            ],
+            |o, _| o.demux_cfg.ts_datastreamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_HEVC as _,
+        ),
+        case(
+            &[&["--datastreamtype", "0x02"], &["--datastreamtype", "2"]],
+            |o, _| {
+                o.demux_cfg.ts_datastreamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_MPEG2 as _
+            },
+        ),
+        case(
+            &[
+                &["--streamtype", "0x24"],
+                &["--streamtype=0x24"],
+                &["--streamtype", "36"],
+                &["-streamtype", "0x24"],
+            ],
+            |o, _| {
+                o.demux_cfg.ts_forced_streamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_HEVC as _
+            },
+        ),
+        case(
+            &[&["--streamtype", "0x06"], &["--streamtype", "6"]],
+            |o, _| {
+                o.demux_cfg.ts_forced_streamtype
+                    == ccx_stream_type_CCX_STREAM_TYPE_PRIVATE_MPEG2 as _
+            },
+        ),
         case(&[&["--null-terminated"]], |o, _| {
             o.enc_cfg.frame_terminator_0 == 1
         }),
@@ -257,6 +300,10 @@ fn cases() -> Vec<Case> {
                 && c_string(o.udpaddr).as_deref() == Some("239.1.1.1")
                 && o.udpport == 5001
         }),
+        case(
+            &[&["--defaultcolor", "#FF0000"], &["-dc", "#FF0000"]],
+            |o, _| o.settings_608.default_color == ccx_decoder_608_color_code_COL_USERDEFINED as _,
+        ),
         // TCP input is always CCExtractor's binary format (RCWT)
         case_without_input_file(&[&["--tcp", "7311"], &["-tcp", "7311"]], |o, _| {
             o.input_source == ccx_datasource_CCX_DS_TCP as _
@@ -716,6 +763,23 @@ fn test_each_parse_starts_fresh() {
 
 #[test]
 #[serial]
+fn test_defaultcolor_sets_usercolor_rgb() {
+    for (spelling, expected) in [
+        (["input.ts", "--defaultcolor", "#FF0000"], b"#FF0000\0"),
+        (["input.ts", "-dc", "#00FF00"], b"#00FF00\0"),
+    ] {
+        let (code, options, _, rgb) = parse_to_c_with_usercolor(&spelling);
+        assert_eq!(code, 0, "{:?} was rejected", spelling);
+        assert_eq!(
+            options.settings_608.default_color,
+            ccx_decoder_608_color_code_COL_USERDEFINED as _
+        );
+        assert_eq!(&rgb, expected);
+    }
+}
+
+#[test]
+#[serial]
 fn test_unknown_option_is_rejected() {
     let (code, _, _) = parse_to_c(&["input.ts", "--no-such-option"]);
     assert_ne!(code, 0);
@@ -756,14 +820,11 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "smi",
     "myth",
     "no-myth",
-    "datastreamtype",
-    "streamtype",
     "usepicorder",
     "unicode",
     "utf8",
     "latin1",
     "trim",
-    "defaultcolor",
     "unixts",
     "lf",
     "customtxt",
