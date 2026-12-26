@@ -149,7 +149,7 @@ pub fn parse_smpte_timecode(timecode: &str, fps: SccFrameRate) -> Option<i64> {
     let is_drop_frame = bytes[8] == b';' && fps == SccFrameRate::Fps29_97;
     if is_drop_frame {
         let total_minutes = h * 60 + m;
-        let frame = if m % 10 != 0 && s == 0 && f < 2 {
+        let frame = if !m.is_multiple_of(10) && s == 0 && f < 2 {
             // Real SCC writers may emit labels from wall-clock milliseconds at
             // skipped drop-frame positions (00 or 01).  Treat these unusual
             // labels as the next valid frame (:02) while retaining the line.
