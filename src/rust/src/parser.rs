@@ -1214,16 +1214,11 @@ impl OptionsExt for Options {
                 tlt_config.page = Cell::new(TeletextPageNumber::from(tlt_config.user_page));
             } else {
                 // Multiple pages - each gets a separate output file
-                for &page_num in tpages {
-                    if (100..=899).contains(&page_num) {
-                        tlt_config.user_pages.push(page_num);
-                    }
-                }
+                // (out-of-range pages are rejected below, with the other checks)
+                tlt_config.user_pages.extend(tpages);
                 // Set first page as legacy value for backward compatibility
-                if !tlt_config.user_pages.is_empty() {
-                    tlt_config.user_page = tlt_config.user_pages[0];
-                    tlt_config.page = Cell::new(TeletextPageNumber::from(tlt_config.user_page));
-                }
+                tlt_config.user_page = tpages[0];
+                tlt_config.page = Cell::new(TeletextPageNumber::from(tlt_config.user_page));
             }
         }
 
