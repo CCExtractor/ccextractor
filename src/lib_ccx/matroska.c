@@ -104,7 +104,9 @@ ULLONG read_vint_block_int(FILE *file)
 {
 	ULLONG len = read_vint_length(file);
 	if (len == 0)
+	{
 		return 0;
+	}
 	UBYTE *s = read_byte_block(file, len);
 
 	ULLONG res = 0;
@@ -326,11 +328,15 @@ static void parse_content_compression(FILE *file, struct matroska_content_encodi
 	{
 		ULLONG cur = get_current_byte(file);
 		if (cur < pos || cur - pos >= len)
+		{
 			break;
+		}
 		code <<= 8;
 		code += mkv_read_byte(file);
 		if (feof(file))
+		{
 			break;
+		}
 		code_len++;
 
 		switch (code)
@@ -373,11 +379,15 @@ static void parse_content_encoding(FILE *file, struct matroska_content_encoding 
 	{
 		ULLONG cur = get_current_byte(file);
 		if (cur < pos || cur - pos >= len)
+		{
 			break;
+		}
 		code <<= 8;
 		code += mkv_read_byte(file);
 		if (feof(file))
+		{
 			break;
+		}
 		code_len++;
 
 		switch (code)
@@ -425,11 +435,15 @@ static void parse_content_encodings(FILE *file, struct matroska_content_encoding
 	{
 		ULLONG cur = get_current_byte(file);
 		if (cur < pos || cur - pos >= len)
+		{
 			break;
+		}
 		code <<= 8;
 		code += mkv_read_byte(file);
 		if (feof(file))
+		{
 			break;
+		}
 		code_len++;
 
 		switch (code)
@@ -446,7 +460,9 @@ static void parse_content_encodings(FILE *file, struct matroska_content_encoding
 					parse_content_encoding(file, &enc);
 					void *tmp = realloc(*encodings, (size_t)(*count + 1) * sizeof(struct matroska_content_encoding));
 					if (tmp == NULL)
+					{
 						fatal(EXIT_NOT_ENOUGH_MEMORY, "In parse_content_encodings: Out of memory.");
+					}
 					*encodings = tmp;
 					(*encodings)[*count] = enc;
 					(*count)++;
@@ -487,14 +503,20 @@ static void sort_content_encodings_for_decode(struct matroska_content_encoding *
 static int has_unsupported_encoding(const struct matroska_content_encoding *encodings, int count, int overflow, ULLONG scope_mask)
 {
 	if (overflow)
+	{
 		return 1;
+	}
 	for (int i = 0; i < count; i++)
 	{
 		if ((encodings[i].scope & scope_mask) == 0)
+		{
 			continue;
+		}
 		if (encodings[i].type != MATROSKA_CONTENT_ENCODING_TYPE_COMPRESSION ||
 		    encodings[i].algo != MATROSKA_CONTENT_COMP_ALGO_ZLIB)
+		{
 			return 1;
+		}
 	}
 	return 0;
 }
@@ -523,7 +545,9 @@ static char *decompress_zlib(const unsigned char *input, ULLONG input_size, ULLO
 			 ? MATROSKA_MAX_DECOMPRESSED_SIZE
 			 : (size_t)input_size * 4;
 	if (cap < 256)
+	{
 		cap = 256;
+	}
 
 	unsigned char *out = malloc(cap + 1);
 	if (out == NULL)
@@ -538,7 +562,9 @@ static char *decompress_zlib(const unsigned char *input, ULLONG input_size, ULLO
 		strm.avail_out = (uInt)(cap - strm.total_out);
 		ret = inflate(&strm, Z_NO_FLUSH);
 		if (ret == Z_STREAM_END)
+		{
 			break;
+		}
 		if ((ret == Z_OK || ret == Z_BUF_ERROR) && strm.avail_out == 0)
 		{
 			if (cap >= MATROSKA_MAX_DECOMPRESSED_SIZE)
@@ -590,12 +616,16 @@ static char *decode_track_content(const struct matroska_sub_track *track, char *
 	for (int i = 0; i < track->encodings_count; i++)
 	{
 		if ((track->encodings[i].scope & scope_mask) == 0)
+		{
 			continue;
+		}
 		ULLONG next_size = 0;
 		char *next = decompress_zlib((const unsigned char *)cur, cur_size, track->track_number, &next_size);
 		free(cur);
 		if (next == NULL)
+		{
 			return NULL;
+		}
 		cur = next;
 		cur_size = next_size;
 	}
@@ -638,7 +668,9 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 	ULLONG decoded_size = size;
 	message = decode_track_content(track, message, size, MATROSKA_CONTENT_ENCODING_SCOPE_FRAME, &decoded_size);
 	if (message == NULL)
+	{
 		return NULL;
+	}
 	size = decoded_size;
 
 	struct matroska_sub_sentence *sentence = malloc(sizeof(struct matroska_sub_sentence));
@@ -1291,7 +1323,9 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 					header = read_bytes_signed(file, header_len);
 				}
 				else
+				{
 					parse_private_codec_data(mkv_ctx, codec_id_string, track_number, lang);
+				}
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_TRACK_CODEC_NAME:
 				read_vint_block_skip(file);
@@ -1384,7 +1418,9 @@ void parse_segment_track_entry(struct matroska_ctx *mkv_ctx)
 	if (track_type == MATROSKA_TRACK_TYPE_SUBTITLE)
 	{
 		if (encodings_count > 1)
+		{
 			sort_content_encodings_for_decode(encodings, encodings_count);
+		}
 		if (encodings_overflow)
 		{
 			mprint(MATROSKA_WARNING "Track " LLU " has more than %d ContentEncoding entries; skipping decompression\n",
@@ -2261,7 +2297,9 @@ void free_sub_track(struct matroska_sub_track *track)
 	if (track->codec_id_string != NULL)
 		free(track->codec_id_string);
 	if (track->encodings != NULL)
+	{
 		free(track->encodings);
+	}
 	for (int i = 0; i < track->sentence_count; i++)
 	{
 		struct matroska_sub_sentence *sentence = track->sentences[i];
