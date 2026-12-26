@@ -88,6 +88,11 @@ void censor_word(size_t index, unsigned char *word)
 	memset(word, 0x98, strlen(profane.words[index])); // 0x98 is the asterisk in EIA-608
 }
 
+static void censor_word_in_text(size_t index, unsigned char *word)
+{
+	memset(word, '*', strlen(profane.words[index]));
+}
+
 void call_function_if_match(unsigned char *line, struct word_list *list, void (*modification)(size_t, unsigned char *))
 {
 	unsigned char delim[64] = {
@@ -472,7 +477,8 @@ int add_builtin_words(const char *builtin[], struct word_list *list)
 	return 0;
 }
 
-void correct_spelling_and_censor_words(struct encoder_ctx *context, unsigned char *line, unsigned int length)
+static void correct_spelling_and_censor(struct encoder_ctx *context, unsigned char *line, unsigned int length,
+					void (*censor)(size_t, unsigned char *))
 {
 	if (context->sentence_cap)
 	{
@@ -482,8 +488,18 @@ void correct_spelling_and_censor_words(struct encoder_ctx *context, unsigned cha
 
 	if (context->filter_profanity)
 	{
-		call_function_if_match(line, &profane, censor_word);
+		call_function_if_match(line, &profane, censor);
 	}
+}
+
+void correct_spelling_and_censor_words(struct encoder_ctx *context, unsigned char *line, unsigned int length)
+{
+	correct_spelling_and_censor(context, line, length, censor_word);
+}
+
+void correct_spelling_and_censor_ocr_text(struct encoder_ctx *context, char *text)
+{
+	correct_spelling_and_censor(context, (unsigned char *)text, strlen(text), censor_word_in_text);
 }
 
 /**

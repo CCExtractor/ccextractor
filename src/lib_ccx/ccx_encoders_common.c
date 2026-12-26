@@ -1160,13 +1160,7 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 			{
 				if (rect->ocr_text)
 				{
-					int len = strlen(rect->ocr_text);
-					correct_spelling_and_censor_words(context, (unsigned char *)rect->ocr_text, len);
-					for (int i = 0; i < len; ++i)
-					{
-						if ((unsigned char)rect->ocr_text[i] == 0x98) // asterisk in 608 encoding
-							rect->ocr_text[i] = '*';
-					}
+					correct_spelling_and_censor_ocr_text(context, rect->ocr_text);
 				}
 			}
 #endif
