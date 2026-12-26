@@ -126,7 +126,9 @@ struct cap_info *get_sib_stream_by_type(struct cap_info *program, enum ccx_code_
 			    iter->stream != CCX_STREAM_TYPE_VIDEO_HEVC)
 			{
 				if (!fallback)
+				{
 					fallback = iter;
+				}
 				continue;
 			}
 			return iter;
@@ -182,6 +184,14 @@ int get_video_stream(struct ccx_demuxer *ctx)
 	return -1;
 }
 
+/*
+ * If a video stream with ATSC_CC is known but has not sent PES data yet
+ * (saw_pesstart == 0), wait before selecting a private VBI fallback.
+ * Once the fallback has buffered more than 64 KiB without any video PES
+ * arriving, treat the video stream as absent and use the fallback.
+ */
+#define ATSC_CC_VIDEO_WAIT_FALLBACK_BYTES 65536
+
 int get_best_stream(struct ccx_demuxer *ctx)
 {
 	struct cap_info *iter;
@@ -216,9 +226,13 @@ int get_best_stream(struct ccx_demuxer *ctx)
 			if (iter->saw_pesstart)
 			{
 				if (is_video)
+				{
 					return iter->pid;
+				}
 				if (!fallback)
+				{
 					fallback = iter;
+				}
 			}
 			else if (is_video)
 			{
@@ -226,8 +240,10 @@ int get_best_stream(struct ccx_demuxer *ctx)
 			}
 		}
 	}
-	if (fallback && (!has_pending_video || fallback->capbuflen > 65536))
+	if (fallback && (!has_pending_video || fallback->capbuflen > ATSC_CC_VIDEO_WAIT_FALLBACK_BYTES))
+	{
 		return fallback->pid;
+	}
 
 	return -1;
 }
