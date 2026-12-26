@@ -291,11 +291,10 @@ impl CcxDemuxer<'_> {
                 // Force stream mode to myth
                 self.stream_mode = StreamMode::Myth;
             }
-            Some(false)
-                if matches!(
-                    self.stream_mode,
-                    StreamMode::ElementaryOrNotFound | StreamMode::Program
-                ) && detect_myth(self) != 0 =>
+            None if matches!(
+                self.stream_mode,
+                StreamMode::ElementaryOrNotFound | StreamMode::Program
+            ) && detect_myth(self) != 0 =>
             {
                 self.stream_mode = StreamMode::Myth;
             }
@@ -716,6 +715,90 @@ mod tests {
             parent.current_file, 0,
             "detect_stream_type must not switch to the next input file"
         );
+    }
+
+    /// 1 MiB of `tv0` markers so `detect_myth` can fire, without TS/PS magic.
+    fn myth_autodetect_payload() -> Vec<u8> {
+        let mut buf = vec![0u8; STARTBYTESLENGTH];
+        for i in 0..20 {
+            let off = i * 16;
+            buf[off..off + 3].copy_from_slice(b"tv0");
+        }
+        buf
+    }
+
+    /// Transport stream with `tv0` in packet payloads so `detect_myth` would
+    /// succeed if autodetection were allowed on this mode.
+    fn transport_payload_with_myth_markers() -> Vec<u8> {
+        let mut buf = vec![0u8; STARTBYTESLENGTH];
+        let mut off = 0;
+        let mut markers = 0;
+        while off + 188 <= STARTBYTESLENGTH {
+            buf[off] = 0x47;
+            if markers < 20 {
+                buf[off + 1..off + 4].copy_from_slice(b"tv0");
+                markers += 1;
+            }
+            off += 188;
+        }
+        buf
+    }
+
+    fn open_myth_fixture(
+        payload: &[u8],
+        auto_myth: Option<bool>,
+        auto_stream: StreamMode,
+    ) -> StreamMode {
+        initialize_logger();
+        let mut tmp = NamedTempFile::new().unwrap();
+        tmp.write_all(payload).unwrap();
+        tmp.flush().unwrap();
+        let mut demuxer = CcxDemuxer::default();
+        demuxer.auto_stream = auto_stream;
+        let mut opts = Options::default();
+        opts.auto_myth = auto_myth;
+        unsafe {
+            assert_eq!(demuxer.open(tmp.path().to_str().unwrap(), &mut opts), 0);
+            let mode = demuxer.stream_mode;
+            demuxer.close(&mut opts);
+            mode
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_myth_autodetect_none_sets_myth_on_es_with_markers() {
+        let mode = open_myth_fixture(&myth_autodetect_payload(), None, StreamMode::Autodetect);
+        assert_eq!(mode, StreamMode::Myth);
+    }
+
+    #[test]
+    #[serial]
+    fn test_no_myth_does_not_autodetect() {
+        let mode = open_myth_fixture(
+            &myth_autodetect_payload(),
+            Some(false),
+            StreamMode::Autodetect,
+        );
+        assert_eq!(mode, StreamMode::ElementaryOrNotFound);
+    }
+
+    #[test]
+    #[serial]
+    fn test_myth_forces_mode_without_markers() {
+        let mode = open_myth_fixture(b"tiny", Some(true), StreamMode::Autodetect);
+        assert_eq!(mode, StreamMode::Myth);
+    }
+
+    #[test]
+    #[serial]
+    fn test_myth_autodetect_does_not_override_transport() {
+        let mode = open_myth_fixture(
+            &transport_payload_with_myth_markers(),
+            None,
+            StreamMode::Autodetect,
+        );
+        assert_eq!(mode, StreamMode::Transport);
     }
     // #[serial]
     // #[test]
