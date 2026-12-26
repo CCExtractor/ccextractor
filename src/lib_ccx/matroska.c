@@ -1889,15 +1889,23 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 			size_t layer_len = strcspn(text, ",");
 			write_wrapped(desc, "Dialogue: ", strlen("Dialogue: "));
 			if (track->codec_id == MATROSKA_TRACK_SUBTITLE_CODEC_ID_SSA && strncmp(text, "Marked=", strlen("Marked=")) != 0)
+			{
 				write_wrapped(desc, "Marked=", strlen("Marked="));
+			}
 			if (layer_len == 0)
+			{
 				write_wrapped(desc, "0", 1); // an empty field: 0, as before
+			}
 			else
+			{
 				write_wrapped(desc, text, layer_len);
+			}
 			write_wrapped(desc, ",", 1);
 			text += layer_len;
 			if (*text == ',')
+			{
 				text++;
+			}
 			write_wrapped(desc, timestamp_start, strlen(timestamp_start));
 			write_wrapped(desc, ",", 1);
 			write_wrapped(desc, timestamp_end, strlen(timestamp_end));
