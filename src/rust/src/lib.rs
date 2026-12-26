@@ -210,14 +210,14 @@ extern "C" {
 ///
 /// This function is safe to call from any context. It initializes the global
 /// logger, so it should only be called once during program startup. Subsequent
-/// calls will have no effect (env_logger silently ignores duplicate init).
+/// calls ignore the `SetLoggerError` returned by `try_init()` without panicking.
 #[no_mangle]
 pub extern "C" fn ccxr_init_logger() {
-    builder()
+    let _ = builder()
         .format(|buf, record| writeln!(buf, "[CEA-708] {}", record.args()))
         .filter_level(LevelFilter::Debug)
         .target(Target::Stderr)
-        .init();
+        .try_init();
 }
 
 // =============================================================================

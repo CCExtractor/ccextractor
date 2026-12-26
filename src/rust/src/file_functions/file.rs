@@ -177,11 +177,13 @@ pub unsafe fn switch_to_next_file(
     // 3. Close current file handling
 
     if demux_ctx.is_open() {
-        debug!(
-            msg_type = DebugMessageFlag::DECODER_708;
-            "[CEA-708] The 708 decoder was reset [{}] times.\n",
-            unsafe { (*ctx.freport.data_from_708).reset_count }
-        );
+        if !ctx.freport.data_from_708.is_null() {
+            debug!(
+                msg_type = DebugMessageFlag::DECODER_708;
+                "[CEA-708] The 708 decoder was reset [{}] times.\n",
+                unsafe { (*ctx.freport.data_from_708).reset_count }
+            );
+        }
 
         if ccx_options.print_file_reports {
             print_file_report(ctx);
@@ -201,10 +203,23 @@ pub unsafe fn switch_to_next_file(
             && !list_empty(&ctx.dec_ctx_head)
         {
             debug!(msg_type = DebugMessageFlag::DECODER_708; "\n\n\n\nATTENTION!!!!!!");
+            let current_name = if !ctx.inputfile.is_null()
+                && ctx.current_file >= 0
+                && ctx.current_file < ctx.num_input_files
+            {
+                let entry = *ctx.inputfile.add(ctx.current_file as usize);
+                if !entry.is_null() {
+                    CStr::from_ptr(entry).to_string_lossy()
+                } else {
+                    std::borrow::Cow::Borrowed("<unknown>")
+                }
+            } else {
+                std::borrow::Cow::Borrowed("<unknown>")
+            };
             debug!(
                 msg_type = DebugMessageFlag::DECODER_708;
                 "In Rust:switch_to_next_file(): Processing of {} {} ended prematurely {} < {}, please send bug report.\n\n",
-                CStr::from_ptr((*ctx.inputfile).add(ctx.current_file as usize)).to_string_lossy(),
+                current_name,
                 ctx.current_file,
                 demux_ctx.past,
                 ctx.inputsize
