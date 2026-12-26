@@ -121,6 +121,14 @@
 #define MATROSKA_SEGMENT_TRACK_AUDIO 0xE1
 #define MATROSKA_SEGMENT_TRACK_TRACK_OPERATION 0xE2
 #define MATROSKA_SEGMENT_TRACK_CONTENT_ENCODINGS 0x6D80
+#define MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING 0x6240
+#define MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING_ORDER 0x5031
+#define MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING_SCOPE 0x5032
+#define MATROSKA_SEGMENT_TRACK_CONTENT_ENCODING_TYPE 0x5033
+#define MATROSKA_SEGMENT_TRACK_CONTENT_COMPRESSION 0x5034
+#define MATROSKA_SEGMENT_TRACK_CONTENT_COMP_ALGO 0x4254
+#define MATROSKA_SEGMENT_TRACK_CONTENT_COMP_SETTINGS 0x4255
+#define MATROSKA_SEGMENT_TRACK_CONTENT_ENCRYPTION 0x5035
 
 /* Misc ids */
 #define MATROSKA_VOID 0xEC
@@ -141,6 +149,13 @@
 /* Other defines */
 #define MATROSKA_MAX_ID_LENGTH 4
 #define MAX_FILE_NAME_SIZE 260
+#define MATROSKA_CONTENT_ENCODING_SCOPE_FRAME 1
+#define MATROSKA_CONTENT_ENCODING_SCOPE_PRIVATE 2
+#define MATROSKA_CONTENT_ENCODING_TYPE_COMPRESSION 0
+#define MATROSKA_CONTENT_ENCODING_TYPE_ENCRYPTION 1
+#define MATROSKA_CONTENT_COMP_ALGO_ZLIB 0
+#define MATROSKA_MAX_CONTENT_ENCODINGS 16
+#define MATROSKA_MAX_DECOMPRESSED_SIZE (16U * 1024U * 1024U)
 
 /* Enums */
 enum matroska_track_entry_type
@@ -229,6 +244,14 @@ struct matroska_avc_frame
 	ULLONG FTS;
 };
 
+struct matroska_content_encoding
+{
+	ULLONG order;
+	ULLONG scope;
+	ULLONG type;
+	ULLONG algo;
+};
+
 struct matroska_sub_track
 {
 	char *header; // Style header for ASS/SSA (and other) subtitles
@@ -239,6 +262,10 @@ struct matroska_sub_track
 	enum matroska_track_subtitle_codec_id codec_id;
 	char *codec_id_string;
 	ULLONG last_timestamp;
+
+	struct matroska_content_encoding *encodings;
+	int encodings_count;
+	int encodings_overflow;
 
 	int sentence_count;
 	struct matroska_sub_sentence **sentences;
