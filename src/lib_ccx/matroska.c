@@ -1757,13 +1757,12 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 #else
 		desc = open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, S_IWUSR | S_IRUSR);
 #endif
+		// Like the other output files: a file that can't be created is a fatal error (exit 5)
+		if (desc < 0)
+		{
+			fatal(CCX_COMMON_EXIT_FILE_CREATION_FAILED, "Cannot create output file %s: %s\n", filename, strerror(errno));
+		}
 		free(filename);
-	}
-
-	if (desc < 0)
-	{
-		mprint("\nError: Cannot create output file for subtitle track\n");
-		return;
 	}
 
 	if (track->header != NULL)
