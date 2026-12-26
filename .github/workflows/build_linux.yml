@@ -27,11 +27,11 @@ on:
     - 'src/rust/**'
 jobs:
   build_shell:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - name: Install dependencies
       run: sudo apt update && sudo apt-get install libgpac-dev libtesseract-dev libavcodec-dev libavdevice-dev libx11-dev libxcb1-dev libxcb-shm0-dev
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: build
       run: ./build -hardsubx -min-rust
       working-directory: ./linux
@@ -50,11 +50,11 @@ jobs:
         name: CCExtractor Linux build
         path: ./linux/artifacts
   build_shell_migrations:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - name: Install dependencies
       run: sudo apt update && sudo apt-get install libgpac-dev libtesseract-dev libavcodec-dev libavdevice-dev libx11-dev libxcb1-dev libxcb-shm0-dev
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: build
       run: ./build -hardsubx
       working-directory: ./linux
@@ -73,11 +73,11 @@ jobs:
         name: CCExtractor Linux build (with migrations)
         path: ./linux/artifacts
   build_autoconf:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - name: Install dependencies
       run: sudo apt update && sudo apt-get install libgpac-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: run autogen
       run: ./autogen.sh
       working-directory: ./linux
@@ -91,11 +91,11 @@ jobs:
       run: ./ccextractor --version
       working-directory: ./linux
   cmake:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - name: Install dependencies
       run: sudo apt update && sudo apt-get install libgpac-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: cmake
       run: mkdir build && cd build && cmake ../src
     - name: build
@@ -104,11 +104,11 @@ jobs:
     - name: Display version information
       run: ./build/ccextractor --version
   cmake_ffmpeg_mp4:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - name: Install dependencies
       run: sudo apt update && sudo apt-get install libgpac-dev libtesseract-dev libleptonica-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev libswresample-dev libswscale-dev
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: cmake (default GPAC build)
       run: mkdir build && cd build && cmake ../src
     - name: build (default GPAC build)
@@ -124,9 +124,9 @@ jobs:
     - name: Display version information (FFmpeg MP4 build)
       run: ./build_ffmpeg/ccextractor --version
   cmake_ocr_hardsubx:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Install dependencies
       run: sudo apt update && sudo apt install libgpac-dev libtesseract-dev libavformat-dev libavdevice-dev libswscale-dev yasm
     - name: cmake
@@ -140,11 +140,11 @@ jobs:
     - name: Display version information
       run: ./build/ccextractor --version
   build_rust:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Install dependencies
         run: sudo apt update && sudo apt-get install libgpac-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: cache 
         uses: actions/cache@v6
         with:
@@ -154,10 +154,7 @@ jobs:
             src/rust/target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          override: true
+      - uses: dtolnay/rust-toolchain@stable
       - name: build
         run: cargo build 
         working-directory: ./src/rust

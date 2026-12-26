@@ -1143,6 +1143,11 @@ static int dvbsub_parse_clut_segment(void *dvb_ctx, const uint8_t *buf,
 	int y, cr, cb, alpha;
 	int r, g, b, r_add, g_add, b_add;
 
+	if (buf_size < 2)
+	{
+		return -1;
+	}
+
 	clut_id = *buf++;
 	version = ((*buf) >> 4) & 15;
 	buf += 1;
@@ -1171,7 +1176,7 @@ static int dvbsub_parse_clut_segment(void *dvb_ctx, const uint8_t *buf,
 
 		clut->version = version;
 
-		while (buf + 4 < buf_end)
+		while (buf + 2 <= buf_end)
 		{
 			entry_id = *buf++;
 
@@ -1187,6 +1192,11 @@ static int dvbsub_parse_clut_segment(void *dvb_ctx, const uint8_t *buf,
 
 			if (full_range)
 			{
+				if (buf + 4 > buf_end)
+				{
+					mprint("dvbsub_parse_clut_segment(): Truncated full_range CLUT entry\n");
+					return -1;
+				}
 				y = *buf++;
 				cr = *buf++;
 				cb = *buf++;
@@ -1194,6 +1204,11 @@ static int dvbsub_parse_clut_segment(void *dvb_ctx, const uint8_t *buf,
 			}
 			else
 			{
+				if (buf + 2 > buf_end)
+				{
+					mprint("dvbsub_parse_clut_segment(): Truncated compact CLUT entry\n");
+					return -1;
+				}
 				y = buf[0] & 0xfc;
 				cr = (((buf[0] & 3) << 2) | ((buf[1] >> 6) & 3)) << 4;
 				cb = (buf[1] << 2) & 0xf0;
@@ -1213,12 +1228,12 @@ static int dvbsub_parse_clut_segment(void *dvb_ctx, const uint8_t *buf,
 				mprint("dvbsub_parse_clut_segment(): More than one bit level marked: %x\n", depth);
 			}
 
-			if (depth & 0x80)
+			if ((depth & 0x80) && entry_id < 4)
 			{
 				clut->clut4[entry_id] = RGBA(r, g, b, 255 - alpha);
 				clut->ilut4[entry_id] = y;
 			}
-			else if (depth & 0x40)
+			else if ((depth & 0x40) && entry_id < 16)
 			{
 				clut->clut16[entry_id] = RGBA(r, g, b, 255 - alpha);
 				clut->ilut16[entry_id] = y;
@@ -1913,8 +1928,8 @@ int dvbsub_decode(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, co
 
 		if (p_end - p < segment_length)
 		{
-			mprint("dvbsub_decode: incomplete, broken or empty packet, remaining bytes=%d, segment_length=%d\n",
-			       p_end - p, segment_length);
+			mprint("dvbsub_decode: incomplete, broken or empty packet, remaining bytes=%lld, segment_length=%d\n",
+			       (long long)(p_end - p), segment_length);
 			return -1;
 		}
 
@@ -1922,7 +1937,7 @@ int dvbsub_decode(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, co
 		{
 			// debug traces
 			dbg_print(CCX_DMT_DVB, "DVBSUB - PTS: %" PRId64 ", ", dec_ctx->timing->current_pts);
-			dbg_print(CCX_DMT_DVB, "FTS: %d, ", dec_ctx->timing->fts_now);
+			dbg_print(CCX_DMT_DVB, "FTS: %" PRId64 ", ", dec_ctx->timing->fts_now);
 			dbg_print(CCX_DMT_DVB, "SEGMENT TYPE: %2X, ", segment_type);
 
 			switch (segment_type)
@@ -2019,10 +2034,11 @@ int parse_dvb_description(struct dvb_config *cfg, unsigned char *data,
 	if (cfg->n_language > MAX_LANGUAGE_PER_DESC)
 	{
 		mprint("not supported more then %d language", MAX_LANGUAGE_PER_DESC);
+		cfg->n_language = MAX_LANGUAGE_PER_DESC;
 	}
 
 	unsigned char *data_ptr = data;
-	for (int i = 0; i < cfg->n_language; i++, data_ptr += i * 8)
+	for (int i = 0; i < cfg->n_language; i++, data_ptr += 8)
 	{
 		/* setting language to undefined if not found in language lkup table */
 		char lang_name[4];

@@ -6,6 +6,7 @@
 #include "lib_ccx.h"
 #include "utility.h"
 #include "ccx_encoders_common.h"
+#include "ccx_encoders_helpers.h"
 #include "ccx_common_option.h"
 #include "ccx_dtvcc.h"
 #include "activity.h"
@@ -63,7 +64,7 @@ int ccx_mp4_process_nal_sample(struct lib_ccx_ctx *ctx, unsigned int timescale,
 		}
 		unsigned int prev = i;
 		i += nal_unit_size;
-		if (i + nal_length <= prev || i + nal_length > data_length)
+		if ((uint64_t)i + nal_length <= prev || (uint64_t)i + nal_length > data_length)
 		{
 			mprint("Corrupted %s sample. Ignoring.\n", is_hevc ? "HEVC" : "AVC");
 			return 0;
@@ -222,14 +223,14 @@ int ccx_mp4_process_cc_packet(struct lib_ccx_ctx *ctx, int sub_type_c608,
 
 int ccx_mp4_process_tx3g_packet(struct lib_ccx_ctx *ctx,
 				unsigned char *data, unsigned int data_length,
-				long long dts, int cts_offset,
-				unsigned int timescale,
+				long long start_ms,
 				struct cc_subtitle *sub)
 {
 	struct lib_cc_decode *dec_ctx = update_decoder_list(ctx);
 	struct encoder_ctx *enc_ctx = update_encoder_list(ctx);
 
-	set_current_pts(dec_ctx->timing, (dts + cts_offset) * MPEG_CLOCK_FREQ / timescale);
+	/* Keep the global timing pointer roughly in sync with this track. */
+	set_current_pts(dec_ctx->timing, start_ms * MPEG_CLOCK_FREQ / 1000);
 	set_fts(dec_ctx->timing);
 
 	/* tx3g format: 16-bit text length + UTF-8 text */
@@ -242,7 +243,7 @@ int ccx_mp4_process_tx3g_packet(struct lib_ccx_ctx *ctx,
 
 	/* Set up subtitle for deferred encoding */
 	sub->type = CC_TEXT;
-	sub->start_time = dec_ctx->timing->fts_now;
+	sub->start_time = start_ms;
 	if (sub->data != NULL)
 		free(sub->data);
 	sub->data = malloc(text_length + 1);
@@ -252,17 +253,27 @@ int ccx_mp4_process_tx3g_packet(struct lib_ccx_ctx *ctx,
 	memcpy(sub->data, data + 2, text_length);
 	*((char *)sub->data + text_length) = '\0';
 
+	if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT)
+	{
+		char *escaped = escape_plain_text((char *)sub->data);
+		if (!escaped)
+		{
+			fatal(EXIT_NOT_ENOUGH_MEMORY, "In ccx_mp4_process_tx3g_packet: Out of memory.\n");
+		}
+		free(sub->data);
+		sub->data = escaped;
+	}
+
 	return 0;
 }
 
-void ccx_mp4_flush_tx3g(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub)
+void ccx_mp4_flush_tx3g(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub, long long end_ms)
 {
-	struct lib_cc_decode *dec_ctx = update_decoder_list(ctx);
 	struct encoder_ctx *enc_ctx = update_encoder_list(ctx);
 
 	if (sub->data != NULL)
 	{
-		sub->end_time = dec_ctx->timing->fts_now;
+		sub->end_time = end_ms;
 		encode_sub(enc_ctx, sub);
 	}
 }

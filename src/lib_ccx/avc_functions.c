@@ -122,8 +122,8 @@ void do_NAL(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned
 	NAL_stop = remove_03emu(NAL_start + nal_header_size, NAL_stop);
 	payload_start = NAL_start + nal_header_size;
 
-	dvprint("BEGIN NAL unit type: %d length %d ref_idc: %d - Buffered captions before: %d (HEVC: %d)\n",
-		nal_unit_type, NAL_stop - NAL_start - nal_header_size, dec_ctx->avc_ctx->nal_ref_idc,
+	dvprint("BEGIN NAL unit type: %d length %lld ref_idc: %d - Buffered captions before: %d (HEVC: %d)\n",
+		nal_unit_type, (long long)(NAL_stop - NAL_start - nal_header_size), dec_ctx->avc_ctx->nal_ref_idc,
 		!dec_ctx->avc_ctx->cc_buffer_saved, dec_ctx->avc_ctx->is_hevc);
 
 	if (NAL_stop == NULL) // remove_03emu failed.
@@ -188,8 +188,8 @@ void do_NAL(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned
 		dump(CCX_DMT_VIDES, payload_start, len > 160 ? 160 : len, 0, 0);
 	}
 
-	dvprint("END   NAL unit type: %d length %d ref_idc: %d - Buffered captions after: %d\n",
-		nal_unit_type, NAL_stop - NAL_start - nal_header_size, dec_ctx->avc_ctx->nal_ref_idc, !dec_ctx->avc_ctx->cc_buffer_saved);
+	dvprint("END   NAL unit type: %d length %lld ref_idc: %d - Buffered captions after: %d\n",
+		nal_unit_type, (long long)(NAL_stop - NAL_start - nal_header_size), dec_ctx->avc_ctx->nal_ref_idc, !dec_ctx->avc_ctx->cc_buffer_saved);
 }
 
 // Process inbuf bytes in buffer holding and AVC (H.264) video stream.
@@ -369,6 +369,10 @@ void sei_rbsp(struct avc_ctx *ctx, unsigned char *seibuf, unsigned char *seiend)
 	while (tbuf < seiend - 1) // Use -1 because of trailing marker
 	{
 		tbuf = sei_message(ctx, tbuf, seiend - 1);
+		if (!tbuf)
+		{
+			break;
+		}
 	}
 	if (tbuf == seiend - 1)
 	{
@@ -461,6 +465,11 @@ void user_data_registered_itu_t_t35(struct avc_ctx *ctx, unsigned char *userbuf,
 	int user_data_len;
 	int local_cc_count = 0;
 	// int cc_count;
+	if (userend - userbuf < 3)
+	{
+		return;
+	}
+
 	int itu_t_t35_country_code = *((uint8_t *)tbuf);
 	tbuf++;
 	int itu_t_35_provider_code = *tbuf * 256 + *(tbuf + 1);
@@ -490,10 +499,14 @@ void user_data_registered_itu_t_t35(struct avc_ctx *ctx, unsigned char *userbuf,
 	{
 		case 0x0031: // ANSI/SCTE 128
 			dbg_print(CCX_DMT_VERBOSE, "Caption block in ANSI/SCTE 128...");
-			if (*tbuf == 0x47 && *(tbuf + 1) == 0x41 && *(tbuf + 2) == 0x39 && *(tbuf + 3) == 0x34) // ATSC1_data() - GA94
+			if (tbuf + 4 <= userend && *tbuf == 0x47 && *(tbuf + 1) == 0x41 && *(tbuf + 2) == 0x39 && *(tbuf + 3) == 0x34) // ATSC1_data() - GA94
 			{
 				dbg_print(CCX_DMT_VERBOSE, "ATSC1_data()...\n");
 				tbuf += 4;
+				if (tbuf >= userend)
+				{
+					return;
+				}
 				unsigned char user_data_type_code = *tbuf;
 				tbuf++;
 				switch (user_data_type_code)
@@ -511,6 +524,10 @@ void user_data_registered_itu_t_t35(struct avc_ctx *ctx, unsigned char *userbuf,
 						   break;
 						   }
 						 */
+						if (tbuf >= userend)
+						{
+							return;
+						}
 						local_cc_count = *tbuf & 0x1F;
 						process_cc_data_flag = (*tbuf & 0x40) >> 6;
 
@@ -532,6 +549,10 @@ void user_data_registered_itu_t_t35(struct avc_ctx *ctx, unsigned char *userbuf,
 							  break;
 							  } */
 						tbuf++;
+						if (tbuf >= userend)
+						{
+							return;
+						}
 						/*
 						   Another test that the samples ignore. They contain 00!
 						   if (*tbuf!=0xFF)
@@ -579,7 +600,7 @@ void user_data_registered_itu_t_t35(struct avc_ctx *ctx, unsigned char *userbuf,
 						dbg_print(CCX_DMT_VERBOSE, "SCTE/ATSC reserved.\n");
 				}
 			}
-			else if (*tbuf == 0x44 && *(tbuf + 1) == 0x54 && *(tbuf + 2) == 0x47 && *(tbuf + 3) == 0x31) // afd_data() - DTG1
+			else if (tbuf + 4 <= userend && *tbuf == 0x44 && *(tbuf + 1) == 0x54 && *(tbuf + 2) == 0x47 && *(tbuf + 3) == 0x31) // afd_data() - DTG1
 			{
 				;
 				// Active Format Description Data. Actually unrelated to captions. Left
@@ -600,6 +621,10 @@ void user_data_registered_itu_t_t35(struct avc_ctx *ctx, unsigned char *userbuf,
 		case 0x002F:
 			dbg_print(CCX_DMT_VERBOSE, "ATSC1_data() - provider_code = 0x002F\n");
 
+			if (tbuf >= userend)
+			{
+				return;
+			}
 			user_data_type_code = *((uint8_t *)tbuf);
 			if (user_data_type_code != 0x03)
 			{
@@ -608,8 +633,16 @@ void user_data_registered_itu_t_t35(struct avc_ctx *ctx, unsigned char *userbuf,
 				return;
 			}
 			tbuf++;
+			if (tbuf >= userend)
+			{
+				return;
+			}
 			user_data_len = *((uint8_t *)tbuf);
 			tbuf++;
+			if (tbuf >= userend)
+			{
+				return;
+			}
 
 			local_cc_count = *tbuf & 0x1F;
 			process_cc_data_flag = (*tbuf & 0x40) >> 6;
@@ -775,7 +808,7 @@ void seq_parameter_set_rbsp(struct avc_ctx *ctx, unsigned char *seqbuf, unsigned
 		for (int i = 0; i < num_ref_frame_in_pic_order_cnt_cycle; i++)
 		{
 			tmp = read_exp_golomb(&q1);
-			dvprint("offset_for_ref_frame [%d / %d] =               % 4lld (%#llX)\n", i, num_ref_frame_in_pic_order_cnt_cycle, tmp, tmp);
+			dvprint("offset_for_ref_frame [%d / %" PRId64 "] =               % 4lld (%#llX)\n", i, num_ref_frame_in_pic_order_cnt_cycle, tmp, tmp);
 		}
 	}
 	else

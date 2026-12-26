@@ -475,14 +475,30 @@ static void try_to_add_end_credits(struct encoder_ctx *context, struct ccx_s_wri
 			write_stringz_as_ssa(context->end_credits_text, context, st, end);
 			break;
 		case CCX_OF_WEBVTT:
-			write_stringz_as_webvtt(context->end_credits_text, context, st, end);
+		{
+			char *escaped = escape_plain_text(context->end_credits_text);
+			if (!escaped)
+			{
+				fatal(EXIT_NOT_ENOUGH_MEMORY, "In try_to_add_end_credits: Out of memory.\n");
+			}
+			write_stringz_as_webvtt(escaped, context, st, end);
+			free(escaped);
 			break;
+		}
 		case CCX_OF_SAMI:
 			write_stringz_as_sami(context->end_credits_text, context, st, end);
 			break;
 		case CCX_OF_SMPTETT:
-			write_stringz_as_smptett(context->end_credits_text, context, st, end);
+		{
+			char *escaped = escape_plain_text(context->end_credits_text);
+			if (!escaped)
+			{
+				fatal(EXIT_NOT_ENOUGH_MEMORY, "In try_to_add_end_credits: Out of memory.\n");
+			}
+			write_stringz_as_smptett(escaped, context, st, end);
+			free(escaped);
 			break;
+		}
 		default:
 			// Do nothing for the rest
 			break;
@@ -534,14 +550,30 @@ void try_to_add_start_credits(struct encoder_ctx *context, LLONG start_ms)
 			write_stringz_as_ssa(context->start_credits_text, context, st, end);
 			break;
 		case CCX_OF_WEBVTT:
-			write_stringz_as_webvtt(context->start_credits_text, context, st, end);
+		{
+			char *escaped = escape_plain_text(context->start_credits_text);
+			if (!escaped)
+			{
+				fatal(EXIT_NOT_ENOUGH_MEMORY, "In try_to_add_start_credits: Out of memory.\n");
+			}
+			write_stringz_as_webvtt(escaped, context, st, end);
+			free(escaped);
 			break;
+		}
 		case CCX_OF_SAMI:
 			write_stringz_as_sami(context->start_credits_text, context, st, end);
 			break;
 		case CCX_OF_SMPTETT:
-			write_stringz_as_smptett(context->start_credits_text, context, st, end);
+		{
+			char *escaped = escape_plain_text(context->start_credits_text);
+			if (!escaped)
+			{
+				fatal(EXIT_NOT_ENOUGH_MEMORY, "In try_to_add_start_credits: Out of memory.\n");
+			}
+			write_stringz_as_smptett(escaped, context, st, end);
+			free(escaped);
 			break;
+		}
 		default:
 			// Do nothing for the rest
 			mprint("Format doesn't support credits");
@@ -589,6 +621,12 @@ static int init_output_ctx(struct encoder_ctx *ctx, struct encoder_cfg *cfg)
 	if (!ctx->out)
 		return -1;
 	memset(ctx->out, 0, sizeof(struct ccx_s_write) * nb_lang);
+	// No file is opened when only CEA-708 services are extracted (-svc
+	// without -1/-2/-12). Mark that with -1, not 0, which is stdin.
+	for (int i = 0; i < nb_lang; i++)
+	{
+		ctx->out[i].fh = -1;
+	}
 	ctx->nb_out = nb_lang;
 	ctx->keep_output_closed = cfg->keep_output_closed;
 	ctx->force_flush = cfg->force_flush;
@@ -736,6 +774,10 @@ void dinit_encoder(struct encoder_ctx **arg, LLONG current_fts)
 		return;
 	for (i = 0; i < ctx->nb_out; i++)
 	{
+		if (ctx->out[i].fh == -1)
+		{
+			continue; // No file was opened, so there is nothing to finish
+		}
 		if (ctx->end_credits_text != NULL)
 			try_to_add_end_credits(ctx, ctx->out + i, current_fts);
 		write_subtitle_file_footer(ctx, ctx->out + i);
@@ -762,7 +804,12 @@ struct encoder_ctx *init_encoder(struct encoder_cfg *opt)
 {
 	int ret;
 	int i;
-	struct encoder_ctx *ctx = malloc(sizeof(struct encoder_ctx));
+	// calloc, not malloc: 9 members of encoder_ctx are not assigned below
+	// (timing, list, dtvcc_writers, dvb_lang, cdp_hdr_seq, next_caption_time,
+	// force_dropframe, header_printed_flag, write_previous). timing is read
+	// through a "!= NULL" guard in write_webvtt_header(), which an
+	// indeterminate value passes, so it has to start out NULL.
+	struct encoder_ctx *ctx = calloc(1, sizeof(struct encoder_ctx));
 	if (!ctx)
 		return NULL;
 
@@ -877,7 +924,15 @@ struct encoder_ctx *init_encoder(struct encoder_cfg *opt)
 	}
 
 	for (i = 0; i < ctx->nb_out; i++)
+	{
+		// Skip outputs with no file, except -sendto, which sends the
+		// RCWT header over the network.
+		if (ctx->out[i].fh == -1 && !ctx->send_to_srv)
+		{
+			continue;
+		}
 		write_subtitle_file_header(ctx, ctx->out + i);
+	}
 
 	ctx->dtvcc_extract = opt->dtvcc_extract;
 

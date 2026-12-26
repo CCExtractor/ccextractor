@@ -11,7 +11,10 @@ int iResult = 0;
 
 LLONG get_file_size(int in)
 {
-	int ret = 0;
+	/* LSEEK returns a 64-bit offset. Storing it in an int truncated the result, so a
+	   successful seek back to a position at or beyond 2 GB could land on a negative
+	   value and be reported as a failure. */
+	LLONG ret = 0;
 	LLONG current = LSEEK(in, 0, SEEK_CUR);
 	LLONG length = LSEEK(in, 0, SEEK_END);
 	if (current < 0 || length < 0)
@@ -172,15 +175,23 @@ int switch_to_next_file(struct lib_ccx_ctx *ctx, LLONG bytesinbuffer)
 		if (ctx->current_file >= ctx->num_input_files)
 			break;
 
+		// Hold the name rather than re-indexing after open(). open() reaches
+		// buffered_read_opt(), which calls switch_to_next_file() again under
+		// binary_concat and advances current_file, so the index validated above
+		// no longer points at the file being opened -- and can be past the end.
+		char *current_input_file = ctx->inputfile[ctx->current_file];
+
 		// The following \n keeps the progress percentage from being overwritten.
 		mprint("\n\r-----------------------------------------------------------------\n");
-		mprint("\rOpening file: %s\n", ctx->inputfile[ctx->current_file]);
-		ret = ctx->demux_ctx->open(ctx->demux_ctx, ctx->inputfile[ctx->current_file]);
+		mprint("\rOpening file: %s\n", current_input_file);
+		ret = ctx->demux_ctx->open(ctx->demux_ctx, current_input_file);
 		if (ret < 0)
-			mprint("\rWarning: Unable to open input file [%s]\n", ctx->inputfile[ctx->current_file]);
+		{
+			mprint("\rWarning: Unable to open input file [%s]\n", current_input_file);
+		}
 		else
 		{
-			activity_input_file_open(ctx->inputfile[ctx->current_file]);
+			activity_input_file_open(current_input_file);
 			if (!ccx_options.live_stream)
 			{
 				ctx->inputsize = ctx->demux_ctx->get_filesize(ctx->demux_ctx);
@@ -213,10 +224,13 @@ int init_file_buffer(struct ccx_demuxer *ctx)
 {
 	ctx->filebuffer_start = 0;
 	ctx->filebuffer_pos = 0;
+	// Called for every newly opened file. Whatever the buffer still holds
+	// belongs to the previous file and has been consumed; keeping its byte
+	// count while rewinding the position would replay it as new data.
+	ctx->bytesinbuffer = 0;
 	if (ctx->filebuffer == NULL)
 	{
 		ctx->filebuffer = (unsigned char *)malloc(FILEBUFFERSIZE);
-		ctx->bytesinbuffer = 0;
 	}
 	if (ctx->filebuffer == NULL)
 	{
@@ -230,16 +244,24 @@ void buffered_seek(struct ccx_demuxer *ctx, int offset)
 	position_sanity_check(ctx);
 	if (offset < 0)
 	{
-		ctx->filebuffer_pos += offset;
-		if (ctx->filebuffer_pos < 0)
+		/* filebuffer_pos and startbytes_pos are unsigned, so "filebuffer_pos += offset"
+		   wrapped around instead of going negative and neither guard below could ever
+		   fire. A backward seek past the start of the buffer left filebuffer_pos at
+		   roughly 2^32, which buffered_read() then trusted. Do the arithmetic signed. */
+		int64_t newpos = (int64_t)ctx->filebuffer_pos + offset;
+		if (newpos < 0)
 		{
 			// We got into the start buffer (hopefully)
-			if ((ctx->filebuffer_pos + ctx->startbytes_pos) < 0)
+			if ((int64_t)ctx->startbytes_pos + newpos < 0)
 			{
 				fatal(CCX_COMMON_EXIT_BUG_BUG, "PANIC: Attempt to seek before buffer start, this is a bug!");
 			}
-			ctx->startbytes_pos += ctx->filebuffer_pos;
+			ctx->startbytes_pos = (unsigned int)((int64_t)ctx->startbytes_pos + newpos);
 			ctx->filebuffer_pos = 0;
+		}
+		else
+		{
+			ctx->filebuffer_pos = (unsigned int)newpos;
 		}
 	}
 	else
@@ -336,7 +358,7 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 				// for the data to come up
 				sleepandchecktimeout(seconds);
 			}
-			size_t ready = ctx->bytesinbuffer - ctx->filebuffer_pos;
+			size_t ready = buffered_bytes_left(ctx);
 			if (ready == 0) // We really need to read more
 			{
 				if (!ccx_options.buffer_input)
@@ -359,9 +381,7 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 						else // Seek
 						{
 							LLONG op, np;
-							op = LSEEK(ctx->infd, 0, SEEK_CUR); // Get current pos
-							if (op + bytes < 0)		    // Would mean moving beyond start of file: Not supported
-								return 0;
+							op = LSEEK(ctx->infd, 0, SEEK_CUR);	// Get current pos
 							np = LSEEK(ctx->infd, bytes, SEEK_CUR); // Pos after moving
 							i = (int)(np - op);
 						}
@@ -409,8 +429,27 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 				{
 					/* If live stream, don't try to switch - acknowledge eof here as it won't
 					   cause a loop end */
-					if (ccx_options.live_stream || ((struct lib_ccx_ctx *)ctx->parent)->inputsize <= origin_buffer_size || !(ccx_options.binary_concat && switch_to_next_file(ctx->parent, copied)))
+					/* inputsize is a signed 64-bit size while origin_buffer_size is unsigned,
+					   so the comparison used to convert inputsize to unsigned. A negative
+					   inputsize -- what get_filesize() reports when the size could not be
+					   determined -- turned into a huge value, and the test silently read as
+					   "the input is enormous". Say what is meant instead. An unknown size
+					   still does not count as fitting in one read, so behaviour is unchanged. */
+					LLONG parent_inputsize = ((struct lib_ccx_ctx *)ctx->parent)->inputsize;
+					int input_fits_in_one_read = parent_inputsize >= 0 &&
+								     (uint64_t)parent_inputsize <= (uint64_t)origin_buffer_size;
+					if (ccx_options.live_stream || input_fits_in_one_read || !(ccx_options.binary_concat && switch_to_next_file(ctx->parent, copied)))
+					{
 						eof = 1;
+					}
+					else
+					{
+						// The next file is open. open() reset the buffer for it,
+						// and stream detection left the file's first bytes there
+						// (up to 16 MB with --bufferinput). Read on from the
+						// buffer as it is; resetting it below would drop them.
+						continue;
+					}
 				}
 				ctx->filebuffer_pos = keep;
 				ctx->bytesinbuffer = (int)i + keep;
@@ -445,7 +484,18 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 				if (i == -1)
 					fatal(EXIT_READ_ERROR, "Error reading input file!\n");
 				else if (i == 0)
+				{
+					// switch_to_next_file() opened the next file, and stream
+					// detection there returned its first bytes (up to 1 MB) to
+					// the file buffer. Read those first: the descriptor is past
+					// them, and for a file that detection read to the end it
+					// is at EOF, which ended the input with them unread.
+					if (buffered_bytes_left(ctx) > 0)
+					{
+						return copied + buffered_read_opt(ctx, buffer, bytes);
+					}
 					sleepandchecktimeout(seconds);
+				}
 				else
 				{
 					copied += i;
@@ -461,8 +511,6 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 			if (terminate_asap)
 				break;
 			op = LSEEK(ctx->infd, 0, SEEK_CUR); // Get current pos
-			if (op + bytes < 0)		    // Would mean moving beyond start of file: Not supported
-				return 0;
 
 			np = LSEEK(ctx->infd, bytes, SEEK_CUR); // Pos after moving
 			if (op == -1 && np == -1)		// Possibly a pipe that doesn't like "skipping"

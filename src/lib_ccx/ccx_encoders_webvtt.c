@@ -5,10 +5,7 @@
 #include "utility.h"
 #include "ocr.h"
 
-static const char *webvtt_outline_css = "@import(%s)\n";
-
-static const char *webvtt_inline_css = "\r\nSTYLE\n\n"
-				       "/* default values */\n"
+static const char *webvtt_inline_css = "/* default values */\n"
 				       "::cue {\n"
 				       "  line-height: 5.33vh;\n"
 				       "  font-size: 4.1vh;\n"
@@ -155,7 +152,7 @@ int write_stringz_as_webvtt(char *string, struct encoder_ctx *context, LLONG ms_
 	// Scan for \n in the string and replace it with a 0
 	while (pos_r < len)
 	{
-		if (string[pos_r] == '\\' && string[pos_r + 1] == 'n')
+		if (pos_r < len - 1 && string[pos_r] == '\\' && string[pos_r + 1] == 'n')
 		{
 			unescaped[pos_w] = 0;
 			pos_r += 2;
@@ -170,7 +167,7 @@ int write_stringz_as_webvtt(char *string, struct encoder_ctx *context, LLONG ms_
 	unescaped[pos_w] = 0;
 	// Now read the unescaped string (now several string'z and write them)
 	unsigned char *begin = unescaped;
-	while (begin < unescaped + len)
+	while (begin < unescaped + pos_w)
 	{
 		unsigned int u = encode_line(context, el, begin);
 		if (context->encoding != CCX_ENC_UNICODE)
@@ -222,7 +219,7 @@ void write_webvtt_header(struct encoder_ctx *context)
 
 		// If the user has enabled X-TIMESTAMP-MAP
 		// LOCAL must come before MPEGTS for HLS compatibility (issue #1743)
-		snprintf(header_string, sizeof(header_string), "X-TIMESTAMP-MAP=LOCAL:%02u:%02u:%02u.%03u,MPEGTS:%ld%s",
+		snprintf(header_string, sizeof(header_string), "X-TIMESTAMP-MAP=LOCAL:%02u:%02u:%02u.%03u,MPEGTS:%" PRId64 "%s",
 			 h1, m1, s1, ms1, context->timing->sync_pts2fts_pts,
 			 ccx_options.enc_cfg.line_terminator_lf ? "\n\n" : "\r\n\r\n");
 
@@ -249,44 +246,49 @@ void write_webvtt_header(struct encoder_ctx *context)
 		char *css_file_name = (char *)malloc(css_file_name_size);
 		if (!css_file_name)
 		{
+			free(basefilename);
 			fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_webvtt_header: Out of memory allocating css_file_name.");
 		}
 		snprintf(css_file_name, css_file_name_size, "%s.css", basefilename);
+		free(basefilename);
 
 		FILE *f = fopen(css_file_name, "wb");
 		if (f == NULL)
 		{
+			// Carry on without the stylesheet. Returning here would leave
+			// wrote_webvtt_header unset, so the header block would be written
+			// again before every later cue.
 			mprint("Warning: Error creating the file %s\n", css_file_name);
-			free(css_file_name);
-			return;
-		}
-		fprintf(f, "%s", webvtt_inline_css);
-		fclose(f);
-
-		size_t outline_css_file_size = strlen(css_file_name) + strlen(webvtt_outline_css) + 1;
-		char *outline_css_file = (char *)malloc(outline_css_file_size);
-		if (!outline_css_file)
-		{
-			free(css_file_name);
-			fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_webvtt_header: Out of memory allocating outline_css_file.");
-		}
-		snprintf(outline_css_file, outline_css_file_size, webvtt_outline_css, css_file_name);
-		write_wrapped(context->out->fh, outline_css_file, strlen(outline_css_file));
-		free(css_file_name);
-		free(outline_css_file);
-	}
-	else if (ccx_options.use_webvtt_styling)
-	{
-		write_wrapped(context->out->fh, webvtt_inline_css, strlen(webvtt_inline_css));
-		if (ccx_options.enc_cfg.line_terminator_lf == 1) // If -lf parameter is set.
-		{
-			write_wrapped(context->out->fh, "\n", 1);
 		}
 		else
 		{
-			write_wrapped(context->out->fh, "\r\n", 2);
+			fprintf(f, "%s", webvtt_inline_css);
+			fclose(f);
 		}
-		write_wrapped(context->out->fh, "##\n", 3);
+		free(css_file_name);
+	}
+	else if (ccx_options.use_webvtt_styling)
+	{
+		write_wrapped(context->out->fh, "STYLE", 5);
+		write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+
+		const char *line_start = webvtt_inline_css;
+		const char *line_end;
+		while ((line_end = strchr(line_start, '\n')) != NULL)
+		{
+			size_t line_len = (size_t)(line_end - line_start);
+			if (line_len > 0)
+			{
+				write_wrapped(context->out->fh, line_start, line_len);
+			}
+			write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+			line_start = line_end + 1;
+		}
+		if (*line_start != '\0')
+		{
+			write_wrapped(context->out->fh, line_start, strlen(line_start));
+			write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+		}
 		write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
 	}
 
@@ -317,6 +319,14 @@ int write_cc_bitmap_as_webvtt(struct cc_subtitle *sub, struct encoder_ctx *conte
 	str = paraof_ocrtext(sub, context);
 	if (str)
 	{
+		char *escaped = escape_plain_text(str);
+		freep(&str);
+		if (!escaped)
+		{
+			fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_cc_bitmap_as_webvtt: Out of memory.\n");
+		}
+		str = escaped;
+
 		if (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER))
 		{
 			millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
@@ -521,10 +531,26 @@ int write_cc_buffer_as_webvtt(struct eia608_screen *data, struct encoder_ctx *co
 				// write current text symbol
 				if (line[j] != '\0')
 				{
-					unsigned char buf[5] = {0};
-					// Note: reference should be safe even when j == COLUMNS; characters is nul-terminated
-					int bytes = get_char_in_utf_8(buf, data->characters[i][j]);
-					write_wrapped(context->out->fh, buf, bytes);
+					unsigned char c = data->characters[i][j];
+					if (c == '&')
+					{
+						write_wrapped(context->out->fh, "&amp;", 5);
+					}
+					else if (c == '<')
+					{
+						write_wrapped(context->out->fh, "&lt;", 4);
+					}
+					else if (c == '>')
+					{
+						write_wrapped(context->out->fh, "&gt;", 4);
+					}
+					else
+					{
+						unsigned char buf[5] = {0};
+						// Note: reference should be safe even when j == COLUMNS; characters is nul-terminated
+						int bytes = get_char_in_utf_8(buf, c);
+						write_wrapped(context->out->fh, buf, bytes);
+					}
 				}
 
 				if (ccx_options.use_webvtt_styling)

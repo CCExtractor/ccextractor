@@ -7,6 +7,7 @@
 #include "lib_ccx.h"
 #include "utility.h"
 #include "ccx_encoders_common.h"
+#include "ccx_encoders_helpers.h"
 #include "ccx_encoders_mcc.h"
 #include "ccx_common_option.h"
 #include "ccx_mp4.h"
@@ -31,19 +32,6 @@
 #define GF_ISOM_SUBTYPE_MPEG4 GF_4CC('M', 'P', 'E', 'G')
 #endif
 
-static int16_t bswap16(int16_t v)
-{
-	return ((v >> 8) & 0x00FF) | ((v << 8) & 0xFF00);
-}
-
-static int32_t bswap32(int32_t v)
-{
-	// For 0x12345678 returns 78563412
-	// Use int32_t instead of long for consistent behavior across platforms
-	// (long is 4 bytes on Windows x64 but 8 bytes on Linux x64)
-	int32_t swapped = ((v & 0xFF) << 24) | ((v & 0xFF00) << 8) | ((v & 0xFF0000) >> 8) | ((v & 0xFF000000) >> 24);
-	return swapped;
-}
 static struct
 {
 	unsigned total;
@@ -84,15 +72,15 @@ static int process_avc_sample(struct lib_ccx_ctx *ctx, u32 timescale, GF_AVCConf
 				nal_length = s->data[i];
 				break;
 			case 2:
-				nal_length = bswap16(*(int16_t *)&s->data[i]);
+				nal_length = RB16(&s->data[i]);
 				break;
 			case 4:
-				nal_length = bswap32(*(int32_t *)&s->data[i]);
+				nal_length = RB32(&s->data[i]);
 				break;
 		}
 		const u32 previous_index = i;
 		i += c->nal_unit_size;
-		if (i + nal_length <= previous_index || i + nal_length > s->dataLength)
+		if ((uint64_t)i + nal_length <= previous_index || (uint64_t)i + nal_length > s->dataLength)
 		{
 			mprint("Corrupted sample detected in process_avc_sample. dataLength %u "
 			       "is less than index %u + nal_unit_size %u + nal_length %u. Ignoring.\n",
@@ -153,10 +141,10 @@ static int process_hevc_sample(struct lib_ccx_ctx *ctx, u32 timescale, GF_HEVCCo
 				nal_length = s->data[i];
 				break;
 			case 2:
-				nal_length = bswap16(*(int16_t *)&s->data[i]);
+				nal_length = RB16(&s->data[i]);
 				break;
 			case 4:
-				nal_length = bswap32(*(int32_t *)&s->data[i]);
+				nal_length = RB32(&s->data[i]);
 				break;
 			default:
 				mprint("Unexpected nal_unit_size %u in HEVC config\n", c->nal_unit_size);
@@ -164,7 +152,7 @@ static int process_hevc_sample(struct lib_ccx_ctx *ctx, u32 timescale, GF_HEVCCo
 		}
 		const u32 previous_index = i;
 		i += c->nal_unit_size;
-		if (i + nal_length <= previous_index || i + nal_length > s->dataLength)
+		if ((uint64_t)i + nal_length <= previous_index || (uint64_t)i + nal_length > s->dataLength)
 		{
 			mprint("Corrupted sample detected in process_hevc_sample. dataLength %u "
 			       "is less than index %u + nal_unit_size %u + nal_length %u. Ignoring.\n",
@@ -779,6 +767,14 @@ static int process_clcp(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 			{
 				// Process each pair independently so we can adjust timing
 				ret = process608((unsigned char *)tdata, len > 2 ? 2 : len, dec_ctx, dec_sub);
+				// process608 returns -1 when no 608 decoder context applies, which is
+				// the case for a 708-only run (--service sets extract to 0). Without
+				// this guard len grows and tdata walks backwards out of the buffer,
+				// and the loop never ends. Same guard mp4_rust_bridge.c already uses.
+				if (ret <= 0)
+				{
+					break;
+				}
 				len -= ret;
 				tdata += ret;
 				cb_field1++;
@@ -853,6 +849,17 @@ static int process_tx3g(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 	dec_sub->datatype = CC_DATATYPE_GENERIC;
 	memcpy(dec_sub->data, data, atom_length);
 	*((char *)dec_sub->data + atom_length) = '\0';
+
+	if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT)
+	{
+		char *escaped = escape_plain_text((char *)dec_sub->data);
+		if (!escaped)
+		{
+			fatal(EXIT_NOT_ENOUGH_MEMORY, "In process_tx3g: Out of memory.\n");
+		}
+		free(dec_sub->data);
+		dec_sub->data = escaped;
+	}
 
 	*mp4_ret = 1;
 	has_previous_sub = 1;
@@ -1121,12 +1128,14 @@ int processmp4(struct lib_ccx_ctx *ctx, struct ccx_s_mp4Cfg *cfg, char *file)
 					const LLONG timestamp = (LLONG)((sample->DTS + sample->CTS_Offset) * 1000) / timescale;
 #endif
 					set_current_pts(dec_ctx->timing, (sample->DTS + sample->CTS_Offset) * MPEG_CLOCK_FREQ / timescale);
-					// For caption-only tracks (c608/c708), set frame type to I-frame
+					// For subtitle and caption-only tracks, set frame type to I-frame
 					// so that set_fts() will set min_pts from the first sample.
 					// Without video frames, frame type would stay Unknown and
 					// min_pts would never be set, causing broken timestamps.
-					if (type == GF_ISOM_MEDIA_CLOSED_CAPTION)
+					if (type == GF_ISOM_MEDIA_TEXT || type == GF_ISOM_MEDIA_SUBT || type == GF_ISOM_MEDIA_CLOSED_CAPTION)
+					{
 						dec_ctx->timing->current_picture_coding_type = CCX_FRAME_TYPE_I_FRAME;
+					}
 					set_fts(dec_ctx->timing);
 
 					int atomStart = 0;

@@ -5,7 +5,6 @@ use lib_ccxr::time::units::{Timestamp, TimestampFormat};
 use lib_ccxr::util::encoders_helper::{add_builtin_capitalization, add_builtin_profane};
 use lib_ccxr::util::encoding::Encoding;
 use lib_ccxr::util::log::{DebugMessageFlag, DebugMessageMask, ExitCause, OutputTarget};
-use lib_ccxr::util::time::stringztoms;
 use num_integer::Integer;
 use std::cell::Cell;
 use std::convert::TryInto;
@@ -40,11 +39,10 @@ cfg_if! {
 }
 
 fn set_usercolor_rgb(color: &str) {
-    let mut rgb: [i32; 8] = [0; 8];
-    for (i, item) in color.chars().enumerate() {
-        rgb[i] = item as i32;
-    }
-    rgb[7] = 0;
+    let mut rgb: [std::os::raw::c_uchar; 8] = [0; 8];
+    let bytes = color.as_bytes();
+    let len = bytes.len().min(7);
+    rgb[..len].copy_from_slice(&bytes[..len]);
     unsafe {
         usercolor_rgb = rgb;
     }
@@ -56,27 +54,22 @@ fn set_mpeg_clock_freq(freq: i32) {
     }
 }
 
-fn atol(bufsize: &str) -> i32 {
-    let s = bufsize.trim();
-    if s.is_empty() {
-        return 0;
-    }
+/// A CEA-708 service number from --service, if it is within 1..=DTVCC_MAX_SERVICES.
+fn parse_service_number(service: &str) -> Option<usize> {
+    service
+        .parse::<usize>()
+        .ok()
+        .filter(|svc| (1..=DTVCC_MAX_SERVICES).contains(svc))
+}
 
-    let last_char = s.chars().last().unwrap();
-    if last_char.is_ascii_digit() {
-        return s.parse::<i32>().unwrap_or(0);
+/// The charset of a --service value that starts with "all": "" for "all",
+/// "X" for "all[X]". None if the value has any other form.
+fn all_services_charset(services: &str) -> Option<&str> {
+    let rest = services.strip_prefix("all")?;
+    if rest.is_empty() {
+        return Some("");
     }
-
-    let val_str = &s[..s.len() - 1];
-    let mut val = val_str.parse::<i32>().unwrap_or(0);
-
-    match last_char.to_ascii_uppercase() {
-        'M' => val *= 1024 * 1024,
-        'K' => val *= 1024,
-        'G' => val *= 1024 * 1024 * 1024,
-        _ => {}
-    }
-    val
+    rest.strip_prefix('[')?.strip_suffix(']')
 }
 
 fn atoi_hex<T>(s: &str) -> Result<T, &str>
@@ -204,6 +197,9 @@ impl OptionsExt for Options {
                 self.messages_target = OutputTarget::Quiet;
                 self.print_file_reports = true;
                 self.demux_cfg.ts_allprogram = true;
+                // Probe both EIA-608 fields so CC3/CC4 presence is reported accurately (issue #2177).
+                // Runs before --output-field parsing, so an explicit field choice still overrides this.
+                self.extract = 12;
             }
             OutFormat::Raw => self.write_format = OutputFormat::Raw,
             OutFormat::Smptett => self.write_format = OutputFormat::SmpteTt,
@@ -228,7 +224,7 @@ impl OptionsExt for Options {
 
         if let Some(out_format) = args.out {
             self.set_output_format_type(out_format);
-        } else if args.sami {
+        } else if args.sami || args.smi {
             self.set_output_format_type(OutFormat::Sami);
         } else if args.webvtt {
             self.set_output_format_type(OutFormat::Webvtt);
@@ -302,7 +298,12 @@ impl OptionsExt for Options {
 
     fn parse_708_services(&mut self, s: &str) {
         if s.starts_with("all") {
-            let charset = if s.len() > 3 { &s[4..s.len() - 1] } else { "" };
+            let Some(charset) = all_services_charset(s) else {
+                fatal!(
+                    cause = ExitCause::MalformedParameter;
+                  "[CEA-708] Malformed parameter: Invalid service list ({}), use all or all[charset].\n", s
+                );
+            };
             self.settings_dtvcc.enabled = true;
             self.enc_cfg.dtvcc_extract = true;
 
@@ -358,13 +359,12 @@ impl OptionsExt for Options {
             DtvccServiceCharset::Unique(Box::new([ARRAY_REPEAT_VALUE; DTVCC_MAX_SERVICES]));
 
         for (i, service) in services.iter().enumerate() {
-            let svc = service.parse::<usize>().unwrap();
-            if !(1..=DTVCC_MAX_SERVICES).contains(&svc) {
+            let Some(svc) = parse_service_number(service) else {
                 fatal!(
                     cause = ExitCause::MalformedParameter;
-                  "[CEA-708] Malformed parameter: Invalid service number ({}), valid range is 1-{}.\n", svc, DTVCC_MAX_SERVICES
+                  "[CEA-708] Malformed parameter: Invalid service number ({}), valid range is 1-{}.\n", service, DTVCC_MAX_SERVICES
                 );
-            }
+            };
             self.settings_dtvcc.services_enabled[svc - 1] = true;
             self.enc_cfg.services_enabled[svc - 1] = true;
             self.settings_dtvcc.enabled = true;
@@ -406,29 +406,58 @@ impl OptionsExt for Options {
     // Ex: filename: video1.mp4 will search for video2.mp4, video3.mp4, ...
     fn add_file_sequence(&mut self, filename: &mut String, inputfile_capacity: &mut i32) -> i32 {
         filename.pop();
-        let mut n: i32 = filename.len() as i32 - 1;
-        let bytes = filename.as_bytes();
 
-        // Look for the last digit in filename
-        while n >= 0 && !bytes[n as usize].is_ascii_digit() {
-            n -= 1;
-        }
-        if n == -1 {
-            // None. No expansion needed
-            return self.append_file_to_queue(filename, inputfile_capacity);
-        }
+        let file_start = filename
+            .rfind(std::path::is_separator)
+            .map_or(0, |idx| idx + 1);
+
+        let file_name = &filename[file_start..];
+        let stem_end = match file_name.rfind('.') {
+            Some(dot_idx) if dot_idx > 0 => file_start + dot_idx,
+            _ => filename.len(),
+        };
+
+        let bytes = filename.as_bytes();
+        let (range_start, n) = {
+            let mut n: i32 = stem_end as i32 - 1;
+
+            // Look for the last digit in filename
+            while n >= file_start as i32 && !bytes[n as usize].is_ascii_digit() {
+                n -= 1;
+            }
+            if n >= file_start as i32 {
+                (file_start as i32, n)
+            } else if stem_end < filename.len() {
+                let ext_start = (stem_end + 1) as i32;
+                let mut ext_n = filename.len() as i32 - 1;
+                while ext_n >= ext_start && !bytes[ext_n as usize].is_ascii_digit() {
+                    ext_n -= 1;
+                }
+                if ext_n < ext_start {
+                    // None. No expansion needed
+                    return self.append_file_to_queue(filename, inputfile_capacity);
+                }
+                (ext_start, ext_n)
+            } else {
+                // None. No expansion needed
+                return self.append_file_to_queue(filename, inputfile_capacity);
+            }
+        };
 
         let mut m: i32 = n;
-        while m >= 0 && bytes[m as usize].is_ascii_digit() {
+        while m >= range_start && bytes[m as usize].is_ascii_digit() {
             m -= 1;
         }
         m += 1;
 
         // Here: Significant digits go from filename[m] to filename[n]
         let num = &filename[(m as usize)..=(n as usize)];
-        let mut i = num.parse::<i32>().unwrap();
+        // Timestamp-style names (YYYYMMDDHHMMSS) exceed i32::MAX. A failed
+        // parse must not panic — fall back to the literal filename (#2402).
+        let Ok(mut i) = num.parse::<u64>() else {
+            return self.append_file_to_queue(filename, inputfile_capacity);
+        };
 
-        let mut temp;
         let mut filename = filename.to_string();
 
         loop {
@@ -436,7 +465,10 @@ impl OptionsExt for Options {
                 if self.append_file_to_queue(filename.as_str(), inputfile_capacity) != 0 {
                     return -1;
                 }
-                temp = format!("{}", i + 1);
+                let Some(next) = i.checked_add(1) else {
+                    break;
+                };
+                let temp = format!("{next}");
                 let temp_len = temp.len();
                 let num_len = num.len();
                 if temp_len > num_len {
@@ -450,10 +482,10 @@ impl OptionsExt for Options {
                     (m as usize)..(m as usize + num_len - temp_len),
                     &"0".repeat(num_len - temp_len),
                 );
+                i = next;
             } else {
                 break;
             }
-            i += 1;
         }
 
         0
@@ -626,8 +658,8 @@ impl OptionsExt for Options {
             self.append_mode = true;
         }
 
-        if let Some(ref buffersize) = args.buffersize {
-            set_file_buffer_size(atol(buffersize));
+        if let Some(buffersize) = args.buffersize {
+            set_file_buffer_size(buffersize);
 
             if get_file_buffer_size() < 8 {
                 set_file_buffer_size(8); // Otherwise crashes are guaranteed at least in MythTV
@@ -789,37 +821,31 @@ impl OptionsExt for Options {
             self.enc_cfg.start_credits_text.clone_from(startcreditstext);
         }
 
-        if let Some(ref startcreditsnotbefore) = args.startcreditsnotbefore {
-            self.enc_cfg.startcreditsnotbefore =
-                stringztoms(startcreditsnotbefore.clone().as_str()).unwrap();
+        if let Some(startcreditsnotbefore) = args.startcreditsnotbefore {
+            self.enc_cfg.startcreditsnotbefore = startcreditsnotbefore;
         }
 
-        if let Some(ref startcreditsnotafter) = args.startcreditsnotafter {
-            self.enc_cfg.startcreditsnotafter =
-                stringztoms(startcreditsnotafter.clone().as_str()).unwrap();
+        if let Some(startcreditsnotafter) = args.startcreditsnotafter {
+            self.enc_cfg.startcreditsnotafter = startcreditsnotafter;
         }
 
-        if let Some(ref startcreditsforatleast) = args.startcreditsforatleast {
-            self.enc_cfg.startcreditsforatleast =
-                stringztoms(startcreditsforatleast.clone().as_str()).unwrap();
+        if let Some(startcreditsforatleast) = args.startcreditsforatleast {
+            self.enc_cfg.startcreditsforatleast = startcreditsforatleast;
         }
-        if let Some(ref startcreditsforatmost) = args.startcreditsforatmost {
-            self.enc_cfg.startcreditsforatmost =
-                stringztoms(startcreditsforatmost.clone().as_str()).unwrap();
+        if let Some(startcreditsforatmost) = args.startcreditsforatmost {
+            self.enc_cfg.startcreditsforatmost = startcreditsforatmost;
         }
 
         if let Some(ref endcreditstext) = args.endcreditstext {
             self.enc_cfg.end_credits_text.clone_from(endcreditstext);
         }
 
-        if let Some(ref endcreditsforatleast) = args.endcreditsforatleast {
-            self.enc_cfg.endcreditsforatleast =
-                stringztoms(endcreditsforatleast.clone().as_str()).unwrap();
+        if let Some(endcreditsforatleast) = args.endcreditsforatleast {
+            self.enc_cfg.endcreditsforatleast = endcreditsforatleast;
         }
 
-        if let Some(ref endcreditsforatmost) = args.endcreditsforatmost {
-            self.enc_cfg.endcreditsforatmost =
-                stringztoms(endcreditsforatmost.clone().as_str()).unwrap();
+        if let Some(endcreditsforatmost) = args.endcreditsforatmost {
+            self.enc_cfg.endcreditsforatmost = endcreditsforatmost;
         }
 
         /* More stuff */
@@ -947,13 +973,18 @@ impl OptionsExt for Options {
         }
 
         if let Some(ref stream) = args.stream {
-            self.live_stream = Some(Timestamp::from_millis(
-                1000 * get_atoi_hex::<i64>(stream.as_str()),
-            ));
+            let seconds = get_atoi_hex::<i64>(stream.as_str());
+            // A negative value means no timeout
+            self.live_stream = if seconds < 0 {
+                None
+            } else {
+                Some(Timestamp::from_millis(1000 * seconds))
+            };
         }
 
         if let Some(ref defaultcolor) = args.defaultcolor {
-            if defaultcolor.len() != 7 || !defaultcolor.starts_with('#') {
+            if defaultcolor.len() != 7 || !defaultcolor.starts_with('#') || !defaultcolor.is_ascii()
+            {
                 fatal!(
                     cause = ExitCause::MalformedParameter;
                    "Invalid default color"
@@ -971,11 +1002,11 @@ impl OptionsExt for Options {
             self.settings_608.screens_to_process = get_atoi_hex(screenfuls.as_str());
         }
 
-        if let Some(ref startat) = args.startat {
-            self.extraction_start = Some(stringztoms(startat.clone().as_str()).unwrap());
+        if let Some(startat) = args.startat {
+            self.extraction_start = Some(startat);
         }
-        if let Some(ref endat) = args.endat {
-            self.extraction_end = Some(stringztoms(endat.clone().as_str()).unwrap());
+        if let Some(endat) = args.endat {
+            self.extraction_end = Some(endat);
         }
 
         if args.cc2 {
@@ -1384,32 +1415,10 @@ impl OptionsExt for Options {
 
             self.xmltv = 2;
             self.xmltvliveinterval = Timestamp::from_millis(2000);
-            let _addr: String = addr.to_string();
-
-            // Handle IPv6 addresses in [addr]:port format
-            if let Some(saddr) = addr.strip_prefix('[') {
-                if let Some(end_bracket) = saddr.find(']') {
-                    let addr_part = &saddr[..end_bracket];
-                    let port_part = &saddr[end_bracket + 1..];
-                    self.srv_addr = Some(addr_part.to_string());
-                    if let Some(port) = port_part.strip_prefix(':') {
-                        self.srv_port = Some(port.parse().unwrap());
-                    }
-                } else {
-                    fatal!(
-                        cause = ExitCause::IncompatibleParameters;
-                        "Wrong address format, for IPv6 use [address]:port\n"
-                    );
-                }
-            } else if let Some(colon) = _addr.rfind(':') {
-                // Handle IPv4 or hostname:port
-                let (host, port) = _addr.split_at(colon);
-                self.srv_addr = Some(host.to_string());
-                self.srv_port = Some(port[1..].parse().unwrap());
-            } else {
-                // No port specified, treat as address only
-                self.srv_addr = Some(_addr.clone());
-                self.srv_port = None;
+            // clap already validated the address (parse_sendto).
+            if let Ok((srv_addr, srv_port)) = args::split_sendto_address(addr) {
+                self.srv_addr = Some(srv_addr);
+                self.srv_port = srv_port;
             }
         }
         if let Some(ref tcp) = args.tcp {
@@ -1525,7 +1534,10 @@ impl OptionsExt for Options {
             );
         }
 
-        if !self.is_inputfile_empty() && self.live_stream.unwrap_or_default().millis() != 0 {
+        // A live stream is followed while it grows, which only works for a single file
+        let is_live_stream = self.live_stream.is_none_or(|t| t.millis() != 0);
+        let num_input_files = self.inputfile.as_ref().map_or(0, Vec::len);
+        if num_input_files > 1 && is_live_stream {
             fatal!(
                 cause = ExitCause::TooManyInputFiles;
                "Live stream mode only supports one input file"
@@ -1573,6 +1585,7 @@ impl OptionsExt for Options {
             && self.cc_to_stdout
             && self.extract != 0
             && self.extract == 12
+            && !self.print_file_reports
         {
             fatal!(
                 cause = ExitCause::IncompatibleParameters;
@@ -1801,6 +1814,14 @@ pub mod tests {
     }
 
     #[test]
+    fn test_smi_selects_sami_output() {
+        let (options, _) = parse_args(&["--smi"]);
+        assert_eq!(options.write_format, OutputFormat::Sami);
+        assert_eq!(options.enc_cfg.write_format, OutputFormat::Sami);
+        assert!(options.write_format_rewritten);
+    }
+
+    #[test]
     fn test_out_ass_sets_ssa_format() {
         let (options, _) = parse_args(&["--out", "ass"]);
         assert_eq!(options.write_format, OutputFormat::Ssa);
@@ -1918,6 +1939,15 @@ pub mod tests {
         assert_eq!(options.write_format, OutputFormat::Null);
         assert!(options.print_file_reports);
         assert!(options.demux_cfg.ts_allprogram);
+        // issue #2177: report mode probes both fields by default
+        assert_eq!(options.extract, 12);
+    }
+
+    #[test]
+    fn test_out_report_explicit_field_overrides_both() {
+        let (options, _) = parse_args(&["--out", "report", "--output-field", "1"]);
+        assert!(options.print_file_reports);
+        assert_eq!(options.extract, 1);
     }
 
     // =========================================================================
@@ -2008,6 +2038,25 @@ pub mod tests {
             options.demux_cfg.ts_forced_streamtype,
             StreamType::PrivateMpeg2
         );
+    }
+
+    #[test]
+    fn test_datastreamtype_accepts_hevc() {
+        for value in ["0x24", "36"] {
+            let (options, _) = parse_args(&["--datastreamtype", value]);
+            assert_eq!(options.demux_cfg.ts_datastreamtype, StreamType::VideoHevc);
+        }
+    }
+
+    #[test]
+    fn test_streamtype_accepts_hevc() {
+        for value in ["0x24", "36"] {
+            let (options, _) = parse_args(&["--streamtype", value]);
+            assert_eq!(
+                options.demux_cfg.ts_forced_streamtype,
+                StreamType::VideoHevc
+            );
+        }
     }
 
     #[test]
@@ -2171,6 +2220,52 @@ pub mod tests {
         assert_eq!(options.subs_delay, Timestamp::from_millis(-200));
     }
 
+    const CREDITS_TIME_OPTIONS: [&str; 6] = [
+        "--startcreditsnotbefore",
+        "--startcreditsnotafter",
+        "--startcreditsforatleast",
+        "--startcreditsforatmost",
+        "--endcreditsforatleast",
+        "--endcreditsforatmost",
+    ];
+
+    #[test]
+    fn test_credits_time_rejects_invalid_values() {
+        for option in CREDITS_TIME_OPTIONS {
+            for value in ["", "invalid", "60", "00:60", "1::2", "1:2:3:4"] {
+                let error = Args::try_parse_from(["ccextractor", "input.scc", option, value])
+                    .expect_err("invalid credits time should be rejected by clap");
+                assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+                assert!(error.to_string().contains(option));
+            }
+        }
+    }
+
+    #[test]
+    fn test_credits_time_formats() {
+        let (options, _) = parse_args(&[
+            "--startcreditsnotbefore",
+            "1",
+            "--startcreditsnotafter",
+            "03:00",
+            "--startcreditsforatleast",
+            "2",
+            "--startcreditsforatmost",
+            "01:30:45",
+            "--endcreditsforatleast",
+            "3",
+            "--endcreditsforatmost",
+            "4:05",
+        ]);
+        let cfg = &options.enc_cfg;
+        assert_eq!(cfg.startcreditsnotbefore, Timestamp::from_millis(1_000));
+        assert_eq!(cfg.startcreditsnotafter, Timestamp::from_millis(180_000));
+        assert_eq!(cfg.startcreditsforatleast, Timestamp::from_millis(2_000));
+        assert_eq!(cfg.startcreditsforatmost, Timestamp::from_millis(5_445_000));
+        assert_eq!(cfg.endcreditsforatleast, Timestamp::from_millis(3_000));
+        assert_eq!(cfg.endcreditsforatmost, Timestamp::from_millis(245_000));
+    }
+
     #[test]
     fn test_startat_sets_extraction_start() {
         let (options, _) = parse_args(&["--startat", "4"]);
@@ -2188,6 +2283,59 @@ pub mod tests {
         let (options, _) = parse_args(&["--startat", "4", "--endat", "7"]);
         assert_eq!(options.extraction_start.unwrap_or_default().seconds(), 4);
         assert_eq!(options.extraction_end.unwrap_or_default().seconds(), 7);
+    }
+
+    #[test]
+    fn test_extraction_time_rejects_invalid_values() {
+        for option in ["--startat", "--endat"] {
+            for value in ["", "invalid", "60", "00:60", "00:60:00", "1::2", "1:2:3:4"] {
+                let error = Args::try_parse_from(["ccextractor", "input.scc", option, value])
+                    .expect_err("invalid extraction time should be rejected by clap");
+                assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+                assert!(error.to_string().contains(option));
+            }
+        }
+    }
+
+    #[test]
+    fn test_extraction_time_formats() {
+        for (value, seconds) in [("0", 0), ("59", 59), ("03:00", 180), ("01:30:45", 5445)] {
+            let (options, _) = parse_args(&["--startat", value, "--endat", value]);
+            let expected = Some(Timestamp::from_millis(seconds * 1000));
+            assert_eq!(options.extraction_start, expected);
+            assert_eq!(options.extraction_end, expected);
+        }
+    }
+
+    #[test]
+    fn test_extraction_time_ffi_returns_error() {
+        for option in ["--startat", "--endat"] {
+            let arguments: Vec<_> = ["ccextractor", "input.scc", option, "invalid"]
+                .iter()
+                .map(|value| std::ffi::CString::new(*value).unwrap())
+                .collect();
+            let mut argv: Vec<_> = arguments
+                .iter()
+                .map(|arg| arg.as_ptr().cast_mut())
+                .collect();
+            // Each pointer refers to a live, NUL-terminated CString for the duration of the call.
+            let result =
+                unsafe { crate::ccxr_parse_parameters(argv.len() as _, argv.as_mut_ptr()) };
+            assert_eq!(result, ExitCause::Failure.exit_code());
+        }
+    }
+
+    #[test]
+    fn test_stream_with_one_input_file() {
+        // parse_args() adds one input file, which live stream mode allows
+        let (options, _) = parse_args(&["--stream", "5"]);
+        assert_eq!(options.live_stream, Some(Timestamp::from_millis(5000)));
+    }
+
+    #[test]
+    fn test_stream_without_timeout() {
+        let (options, _) = parse_args(&["--stream=-1"]);
+        assert_eq!(options.live_stream, None);
     }
 
     #[test]
@@ -2354,6 +2502,97 @@ pub mod tests {
     fn test_buffersize_with_numeric_value() {
         let (_, _) = parse_args(&["--buffersize", "8192"]);
         assert_eq!(get_file_buffer_size(), 8192);
+    }
+
+    #[test]
+    fn test_buffersize_rejects_invalid_values() {
+        for value in [
+            "",
+            "abc",
+            "12x",
+            "K",
+            "1.5M",
+            "64KB",
+            "-5",
+            "3G",
+            "99999999999",
+        ] {
+            let option = format!("--buffersize={value}");
+            let error = Args::try_parse_from(["ccextractor", "input.ts", option.as_str()])
+                .expect_err("invalid buffer size should be rejected by clap");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+            assert!(error.to_string().contains("--buffersize"));
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_buffersize_formats() {
+        for (value, bytes) in [
+            ("8192", 8192),
+            ("64K", 64 * 1024),
+            ("64k", 64 * 1024),
+            ("2M", 2 * 1024 * 1024),
+            ("1G", 1024 * 1024 * 1024),
+            (" 16M ", 16 * 1024 * 1024),
+            ("4", 8),
+        ] {
+            let (_, _) = parse_args(&["--buffersize", value]);
+            assert_eq!(get_file_buffer_size(), bytes, "--buffersize {value}");
+        }
+    }
+
+    #[test]
+    fn test_sendto_rejects_invalid_ports() {
+        for value in [
+            "127.0.0.1:abc",
+            "host:",
+            "host:99999",
+            "[::1]:abc",
+            "[::1]:",
+            "[::1",
+        ] {
+            let error = Args::try_parse_from(["ccextractor", "input.ts", "--sendto", value])
+                .expect_err("invalid --sendto address should be rejected by clap");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+            assert!(error.to_string().contains("--sendto"));
+        }
+    }
+
+    #[test]
+    fn test_sendto_addresses() {
+        for (value, addr, port) in [
+            ("127.0.0.1:2048", "127.0.0.1", Some(2048)),
+            ("example.com", "example.com", None),
+            ("[::1]:2048", "::1", Some(2048)),
+            ("[::1]", "::1", None),
+        ] {
+            let (options, _) = parse_args(&["--sendto", value]);
+            assert_eq!(options.srv_addr.as_deref(), Some(addr), "--sendto {value}");
+            assert_eq!(options.srv_port, port, "--sendto {value}");
+        }
+    }
+
+    #[test]
+    fn test_service_number_range() {
+        assert_eq!(parse_service_number("1"), Some(1));
+        assert_eq!(parse_service_number("63"), Some(63));
+        assert_eq!(parse_service_number("0"), None);
+        assert_eq!(parse_service_number("64"), None);
+        assert_eq!(parse_service_number("99999999999999999999999"), None);
+    }
+
+    #[test]
+    fn test_all_services_charset() {
+        assert_eq!(all_services_charset("all"), Some(""));
+        assert_eq!(all_services_charset("all[EUC-KR]"), Some("EUC-KR"));
+        assert_eq!(all_services_charset("all[]"), Some(""));
+        // These used to panic slicing the value, or silently cut the charset.
+        assert_eq!(all_services_charset("all1"), None);
+        assert_eq!(all_services_charset("all["), None);
+        assert_eq!(all_services_charset("allé"), None);
+        assert_eq!(all_services_charset("all[EUC-KR"), None);
+        assert_eq!(all_services_charset("allEUC-KR]"), None);
     }
 
     #[test]
@@ -3225,5 +3464,376 @@ pub mod tests {
         let (options, _) = parse_args(&["--xmltv", "1", "--out", "null"]);
         assert_eq!(options.xmltv, 1);
         assert_eq!(options.write_format, OutputFormat::Null);
+    }
+
+    #[test]
+    fn test_file_sequence_expansion_large_number_does_not_panic() {
+        // 14-digit timestamps exceed i32::MAX; parse must not unwrap-panic (#2402).
+        let _ = parse_args(&["capture_20261019120000.ts+"]);
+        let _ = parse_args(&["capture_99999999999999999999999999999.ts+"]);
+        let _ = parse_args(&["capture+.ts"]);
+    }
+
+    #[test]
+    fn test_file_sequence_expansion_with_existing_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file1 = dir.path().join("seq_10000000000.ts");
+        let file2 = dir.path().join("seq_10000000001.ts");
+        std::fs::File::create(&file1).expect("create file1");
+        std::fs::File::create(&file2).expect("create file2");
+
+        let input_arg = format!("{}+", file1.to_str().unwrap());
+        let args = Args::try_parse_from(["./ccextractor", &input_arg]).expect("parse args");
+        let mut options = Options::default();
+        let mut tlt_config = TeletextConfig::default();
+        let mut capitalization_list: Vec<String> = vec![];
+        let mut profane: Vec<String> = vec![];
+        options.parse_parameters(
+            &args,
+            &mut tlt_config,
+            &mut capitalization_list,
+            &mut profane,
+        );
+
+        assert_eq!(
+            options.inputfile,
+            Some(vec![
+                file1.to_str().unwrap().to_string(),
+                file2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    fn parse_sequence(file_arg: &str) -> Option<Vec<String>> {
+        let args = Args::try_parse_from(["./ccextractor", file_arg]).expect("parse args");
+        let mut options = Options::default();
+        let mut tlt_config = TeletextConfig::default();
+        let mut capitalization_list: Vec<String> = vec![];
+        let mut profane: Vec<String> = vec![];
+        options.parse_parameters(
+            &args,
+            &mut tlt_config,
+            &mut capitalization_list,
+            &mut profane,
+        );
+        options.inputfile
+    }
+
+    #[test]
+    fn test_file_sequence_extension_with_digits() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("clip001.mp4");
+        let f2 = dir.path().join("clip002.mp4");
+        let dummy = dir.path().join("clip001.mp5");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+        std::fs::File::create(&dummy).expect("create dummy");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+
+        let intro_mov = dir.path().join("intro.mov");
+        std::fs::File::create(&intro_mov).expect("create intro_mov");
+        let input_intro_mov = format!("{}+", intro_mov.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_intro_mov),
+            Some(vec![intro_mov.to_str().unwrap().to_string()])
+        );
+
+        let intro4 = dir.path().join("intro.mp4");
+        let intro5 = dir.path().join("intro.mp5");
+        std::fs::File::create(&intro4).expect("create intro4");
+        std::fs::File::create(&intro5).expect("create intro5");
+        let input_intro = format!("{}+", intro4.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_intro),
+            Some(vec![
+                intro4.to_str().unwrap().to_string(),
+                intro5.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_other_digit_extensions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let audio1 = dir.path().join("audio01.mp3");
+        let audio2 = dir.path().join("audio02.mp3");
+        let audio_dummy = dir.path().join("audio01.mp4");
+        std::fs::File::create(&audio1).expect("create audio1");
+        std::fs::File::create(&audio2).expect("create audio2");
+        std::fs::File::create(&audio_dummy).expect("create audio_dummy");
+        assert_eq!(
+            parse_sequence(&format!("{}+", audio1.to_str().unwrap())),
+            Some(vec![
+                audio1.to_str().unwrap().to_string(),
+                audio2.to_str().unwrap().to_string(),
+            ])
+        );
+
+        let track9 = dir.path().join("track9.m4a");
+        let track_dummy = dir.path().join("track9.m5a");
+        std::fs::File::create(&track9).expect("create track9");
+        std::fs::File::create(&track_dummy).expect("create track_dummy");
+        assert_eq!(
+            parse_sequence(&format!("{}+", track9.to_str().unwrap())),
+            Some(vec![track9.to_str().unwrap().to_string()])
+        );
+
+        let video1 = dir.path().join("video001.mp2");
+        let video2 = dir.path().join("video002.mp2");
+        let video_dummy = dir.path().join("video001.mp3");
+        std::fs::File::create(&video1).expect("create video1");
+        std::fs::File::create(&video2).expect("create video2");
+        std::fs::File::create(&video_dummy).expect("create video_dummy");
+        assert_eq!(
+            parse_sequence(&format!("{}+", video1.to_str().unwrap())),
+            Some(vec![
+                video1.to_str().unwrap().to_string(),
+                video2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_extension_without_digits() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("vid001.mov");
+        let f2 = dir.path().join("vid002.mov");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_directory_paths_containing_dots() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let dir_dots = dir.path().join("dir.2026");
+        std::fs::create_dir_all(&dir_dots).expect("create dir.2026");
+        let f1 = dir_dots.join("clip001.mp4");
+        let f2 = dir_dots.join("clip002.mp4");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+
+        let parent_dots = dir.path().join("v1.0");
+        let sub = dir.path().join("sub");
+        std::fs::create_dir_all(&parent_dots).expect("create v1.0");
+        std::fs::create_dir_all(&sub).expect("create sub");
+        let vf1 = parent_dots.join("clip001.mp4");
+        let vf2 = parent_dots.join("clip002.mp4");
+        std::fs::File::create(&vf1).expect("create vf1");
+        std::fs::File::create(&vf2).expect("create vf2");
+
+        let input_dotdot = format!("{}/../v1.0/clip001.mp4+", sub.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_dotdot),
+            Some(vec![
+                format!("{}/../v1.0/clip001.mp4", sub.to_str().unwrap()),
+                format!("{}/../v1.0/clip002.mp4", sub.to_str().unwrap()),
+            ])
+        );
+
+        let f_noext1 = dir_dots.join("clip001");
+        let f_noext2 = dir_dots.join("clip002");
+        std::fs::File::create(&f_noext1).expect("create f_noext1");
+        std::fs::File::create(&f_noext2).expect("create f_noext2");
+        let input_noext = format!("{}+", f_noext1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_noext),
+            Some(vec![
+                f_noext1.to_str().unwrap().to_string(),
+                f_noext2.to_str().unwrap().to_string(),
+            ])
+        );
+
+        let dir_digits1 = dir.path().join("dir001");
+        let dir_digits2 = dir.path().join("dir002");
+        std::fs::create_dir_all(&dir_digits1).expect("create dir001");
+        std::fs::create_dir_all(&dir_digits2).expect("create dir002");
+        let intro1 = dir_digits1.join("intro.mp4");
+        let intro2 = dir_digits2.join("intro.mp4");
+        std::fs::File::create(&intro1).expect("create intro1");
+        std::fs::File::create(&intro2).expect("create intro2");
+        let input_dir_digits = format!("{}+", intro1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_dir_digits),
+            Some(vec![intro1.to_str().unwrap().to_string()])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_files_without_extensions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("clip001");
+        let f2 = dir.path().join("clip002");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+
+        let h1 = dir.path().join(".clip001");
+        let h2 = dir.path().join(".clip002");
+        std::fs::File::create(&h1).expect("create h1");
+        std::fs::File::create(&h2).expect("create h2");
+        let input_hidden = format!("{}+", h1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_hidden),
+            Some(vec![
+                h1.to_str().unwrap().to_string(),
+                h2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_multi_dot_filenames() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("my.show.s01e01.mp4");
+        let f2 = dir.path().join("my.show.s01e02.mp4");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_rollover_with_zero_padding() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("clip009.mp4");
+        let f2 = dir.path().join("clip010.mp4");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_numbered_in_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("name.001");
+        let f2 = dir.path().join("name.002");
+        let f3 = dir.path().join("name.003");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+        std::fs::File::create(&f3).expect("create f3");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+                f3.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_extension_rollover_with_zero_padding() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("name.009");
+        let f2 = dir.path().join("name.010");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_directory_with_digits_and_numbered_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dir1 = dir.path().join("2024-videos");
+        let dir2 = dir.path().join("2025-videos");
+        std::fs::create_dir_all(&dir1).expect("create 2024-videos");
+        std::fs::create_dir_all(&dir2).expect("create 2025-videos");
+
+        let f1 = dir1.join("capture.001");
+        let f2 = dir1.join("capture.002");
+        let wrong_dir = dir2.join("capture.001");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+        std::fs::File::create(&wrong_dir).expect("create wrong_dir");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_file_sequence_stem_and_extension_both_have_digits() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("clip001.001");
+        let f2 = dir.path().join("clip002.001");
+        let ext_next = dir.path().join("clip001.002");
+        std::fs::File::create(&f1).expect("create f1");
+        std::fs::File::create(&f2).expect("create f2");
+        std::fs::File::create(&ext_next).expect("create ext_next");
+
+        let input_arg = format!("{}+", f1.to_str().unwrap());
+        assert_eq!(
+            parse_sequence(&input_arg),
+            Some(vec![
+                f1.to_str().unwrap().to_string(),
+                f2.to_str().unwrap().to_string(),
+            ])
+        );
     }
 }

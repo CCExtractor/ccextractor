@@ -520,14 +520,18 @@ void dtvcc_write_scc(dtvcc_writer_ctx *writer, dtvcc_service_decoder *decoder, s
 {
 	dtvcc_tv_screen *tv = decoder->tv;
 
+	// The header must be the first line of the file: write it on the first
+	// screen printed for this service, before any early return.
+	if (tv->cc_count == 1)
+	{
+		dtvcc_write_scc_header(tv, encoder);
+	}
+
 	if (dtvcc_is_screen_empty(tv, encoder))
 		return;
 
 	if (tv->time_ms_show + encoder->subs_delay < 0)
 		return;
-
-	if (tv->cc_count == 2)
-		dtvcc_write_scc_header(tv, encoder);
 
 	char *buf = (char *)encoder->buffer;
 	size_t buf_len;
@@ -550,11 +554,11 @@ void dtvcc_write_scc(dtvcc_writer_ctx *writer, dtvcc_service_decoder *decoder, s
 	if (tv->old_cc_time_end > time_show.time_in_ms)
 	{
 		// Correct the frame delay
-		time_show.time_in_ms -= 1000 / current_fps;
+		time_show.time_in_ms -= 1000 / get_scc_frame_rate(current_fps);
 		print_scc_time(time_show, buf);
 		buf_len = strlen(buf);
 		SCC_SNPRINTF("\t942c 942c");
-		time_show.time_in_ms += 1000 / current_fps;
+		time_show.time_in_ms += 1000 / get_scc_frame_rate(current_fps);
 		// Clear the buffer and start pop on caption
 		SCC_SNPRINTF("94ae 94ae 9420 9420");
 	}
@@ -566,20 +570,20 @@ void dtvcc_write_scc(dtvcc_writer_ctx *writer, dtvcc_service_decoder *decoder, s
 		buf_len = strlen(buf);
 		SCC_SNPRINTF("\t942c 942c \n\n");
 		// Correct the frame delay
-		time_show.time_in_ms -= 1000 / current_fps;
+		time_show.time_in_ms -= 1000 / get_scc_frame_rate(current_fps);
 		// Clear the buffer and start pop on caption in new time
 		print_scc_time(time_show, buf + buf_len);
 		buf_len = strlen(buf);
 		SCC_SNPRINTF("\t94ae 94ae 9420 9420");
-		time_show.time_in_ms += 1000 / current_fps;
+		time_show.time_in_ms += 1000 / get_scc_frame_rate(current_fps);
 	}
 	else
 	{
-		time_show.time_in_ms -= 1000 / current_fps;
+		time_show.time_in_ms -= 1000 / get_scc_frame_rate(current_fps);
 		print_scc_time(time_show, buf);
 		buf_len = strlen(buf);
 		SCC_SNPRINTF("\t942c 942c 94ae 94ae 9420 9420");
-		time_show.time_in_ms += 1000 / current_fps;
+		time_show.time_in_ms += 1000 / get_scc_frame_rate(current_fps);
 	}
 
 	int total_subtitle_count = count_captions_lines_scc(tv);

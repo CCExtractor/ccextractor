@@ -19,6 +19,8 @@ use crate::{
     utils::{is_false, is_true},
 };
 
+use lib_ccxr::fatal;
+use lib_ccxr::util::log::ExitCause;
 use log::{debug, error, warn};
 
 const CCX_DTVCC_MUSICAL_NOTE_CHAR: u16 = 9836;
@@ -137,7 +139,7 @@ impl dtvcc_service_decoder {
                 }
             }
             dtvcc_window_pd::DTVCC_WINDOW_PD_RIGHT_LEFT => {
-                window.pen_column = window.col_count;
+                window.pen_column = window.col_count - 1;
                 if window.pen_row + 1 < window.row_count {
                     window.pen_row += 1;
                 } else {
@@ -153,7 +155,7 @@ impl dtvcc_service_decoder {
                 }
             }
             dtvcc_window_pd::DTVCC_WINDOW_PD_BOTTOM_TOP => {
-                window.pen_row = window.row_count;
+                window.pen_row = window.row_count - 1;
                 if window.pen_column + 1 < window.col_count {
                     window.pen_column += 1;
                 } else {
@@ -163,7 +165,6 @@ impl dtvcc_service_decoder {
         };
 
         if is_true(window.is_defined) {
-            let pen_row = window.pen_row;
             window.update_time_hide(timing);
 
             if rollup_required {
@@ -171,7 +172,11 @@ impl dtvcc_service_decoder {
                 self.copy_to_screen(&self.windows[self.current_window as usize]);
                 self.screen_print(encoder, timing);
                 if no_rollup {
-                    self.windows[self.current_window as usize].clear_row(pen_row as usize);
+                    let window = &mut self.windows[self.current_window as usize];
+                    for row in 0..CCX_DTVCC_MAX_ROWS as usize {
+                        window.clear_row(row);
+                    }
+                    window.is_empty = 1;
                 } else {
                     self.windows[self.current_window as usize].rollup();
                 }
@@ -567,6 +572,16 @@ impl dtvcc_service_decoder {
         let row_count = (block[3] & 0xf) + 1;
         let anchor_point = block[3] >> 4;
         let col_count = (block[4] & 0x3f) + 1;
+
+        // Same check as the C decoder (#1961): the 4-bit field allows 16 rows,
+        // but rows[] holds CCX_DTVCC_MAX_ROWS.
+        if row_count > CCX_DTVCC_MAX_ROWS || col_count > CCX_DTVCC_MAX_COLUMNS {
+            warn!(
+                "dtvcc_handle_DFx_DefineWindow: Invalid window size {}x{} (max {}x{}), rejecting window definition",
+                row_count, col_count, CCX_DTVCC_MAX_ROWS, CCX_DTVCC_MAX_COLUMNS
+            );
+            return;
+        }
         let mut pen_style = block[5] & 0x7;
         let mut win_style = (block[5] >> 3) & 0x7;
 
@@ -778,6 +793,15 @@ impl dtvcc_service_decoder {
         debug!("Row: [{row}]     Column: [{col}]");
 
         let window = &mut self.windows[self.current_window as usize];
+        // Same check as the C decoder (#1961): a pen outside the window is
+        // rejected. Row 15 is allowed by the 4-bit field but rows[] has 15.
+        if row as i32 >= window.row_count || col as i32 >= window.col_count {
+            warn!(
+                "dtvcc_handle_SPL_SetPenLocation: Invalid pen location {}:{} for window size {}x{}, rejecting command",
+                row, col, window.row_count, window.col_count
+            );
+            return;
+        }
         window.pen_row = row as i32;
         window.pen_column = col as i32;
     }
@@ -891,7 +915,14 @@ impl dtvcc_service_decoder {
                 encoder.no_bom,
                 end_frame,
             );
-            tv.writer_output(&mut writer).unwrap();
+            // As in the C writer: an output file that can't be created is a
+            // fatal error (e.g. -o /dev/null makes it /dev/null.p1.svc01.srt).
+            if let Err(err) = tv.writer_output(&mut writer) {
+                fatal!(
+                    cause = ExitCause::FileCreationFailed;
+                    "[CEA-708] Failed to open output file: {}\n", err
+                );
+            }
             tv.clear();
         }
     }
@@ -1127,23 +1158,40 @@ impl dtvcc_service_decoder {
 
     /// Process the character and add it to the current window
     pub fn process_character(&mut self, sym: dtvcc_symbol) {
+        // Check before indexing: windows[-1 as usize] panics. G0/G1/P16 check
+        // in their handlers, but EXT1 G2/G3 characters arrive here directly.
+        if self.current_window < 0 || self.current_window as usize >= self.windows.len() {
+            debug!(
+                "dtvcc_process_character: [{:04X}] - no current window, ignored",
+                sym.sym
+            );
+            return;
+        }
         let window = &mut self.windows[self.current_window as usize];
         let window_state = if is_true(window.is_defined) {
             "OK"
         } else {
             "undefined"
         };
-        let (mut row, mut column) = (-1, -1);
-        if self.current_window != -1 {
-            row = window.pen_row;
-            column = window.pen_column
-        }
         debug!(
             "dtvcc_process_character: [{:04X}] - Window {} [{}], Pen: {}:{}",
-            sym.sym, self.current_window, window_state, row, column
+            sym.sym, self.current_window, window_state, window.pen_row, window.pen_column
         );
 
-        if self.current_window == -1 || is_false(window.is_defined) {
+        if is_false(window.is_defined) {
+            return;
+        }
+
+        // Never write outside the allocated grid, however the pen got there.
+        if window.pen_row < 0
+            || window.pen_row >= CCX_DTVCC_MAX_ROWS as i32
+            || window.pen_column < 0
+            || window.pen_column >= CCX_DTVCC_MAX_COLUMNS as i32
+        {
+            warn!(
+                "dtvcc_process_character: pen {}:{} is outside the window grid, character dropped",
+                window.pen_row, window.pen_column
+            );
             return;
         }
 
@@ -1334,7 +1382,7 @@ mod test {
             dtvcc_window_pd::DTVCC_WINDOW_PD_RIGHT_LEFT as i32;
         decoder.process_cr(&mut encoder, &mut timing, no_rollup);
         assert_eq!(decoder.windows[0].pen_row, 3);
-        assert_eq!(decoder.windows[0].pen_column, 10);
+        assert_eq!(decoder.windows[0].pen_column, 9);
 
         // Set temp values of window
         set_tmp_values(&mut decoder.windows[0]);
@@ -1351,8 +1399,31 @@ mod test {
         decoder.windows[0].attribs.print_direction =
             dtvcc_window_pd::DTVCC_WINDOW_PD_BOTTOM_TOP as i32;
         decoder.process_cr(&mut encoder, &mut timing, no_rollup);
-        assert_eq!(decoder.windows[0].pen_row, 5);
+        assert_eq!(decoder.windows[0].pen_row, 4);
         assert_eq!(decoder.windows[0].pen_column, 6);
+    }
+
+    #[test]
+    fn test_process_cr_bottom_top_full_height_window() {
+        let mut decoder = get_zero_allocated_obj::<dtvcc_service_decoder>();
+        let mut encoder = encoder_ctx::default();
+        let mut timing = ccx_common_timing_ctx::default();
+
+        // 15-row window, the largest allowed, printing bottom to top
+        decoder.handle_define_windows(0, &[0x00, 0x00, 0x00, 0x0E, 0x1F, 0x08], &mut timing);
+        decoder.windows[0].attribs.print_direction =
+            dtvcc_window_pd::DTVCC_WINDOW_PD_BOTTOM_TOP as i32;
+
+        // CR puts the pen on the last row, inside rows[], so HCR can clear it
+        decoder.process_cr(&mut encoder, &mut timing, false);
+        assert_eq!(decoder.windows[0].pen_row, CCX_DTVCC_MAX_ROWS as i32 - 1);
+        decoder.process_hcr();
+
+        // The next character lands on that row instead of being dropped
+        decoder.process_character(dtvcc_symbol::new(0x41));
+        let window = &decoder.windows[0];
+        let sym = unsafe { window.rows[CCX_DTVCC_MAX_ROWS as usize - 1].read() };
+        assert_eq!(sym.sym, 0x41);
     }
 
     #[test]
@@ -1605,13 +1676,76 @@ mod test {
     #[test]
     fn test_handle_set_pen_location() {
         let mut decoder = get_zero_allocated_obj::<dtvcc_service_decoder>();
-        let test_block = [0b00001111, 0b00111111];
+        // Reserved high bits set, to check they are masked off
+        let test_block = [0b11111110, 0b11111111];
         decoder.current_window = 0;
+        decoder.windows[0].row_count = CCX_DTVCC_MAX_ROWS as i32;
+        decoder.windows[0].col_count = CCX_DTVCC_MAX_COLUMNS as i32;
 
         decoder.handle_set_pen_location(&test_block);
 
-        assert_eq!(decoder.windows[0].pen_row, 0xf);
+        assert_eq!(decoder.windows[0].pen_row, 0xe);
         assert_eq!(decoder.windows[0].pen_column, 0x3f);
+    }
+
+    #[test]
+    fn test_handle_set_pen_location_outside_window_rejected() {
+        let pen = |d: &dtvcc_service_decoder| (d.windows[0].pen_row, d.windows[0].pen_column);
+        let mut decoder = setup_test_decoder_with_memory(); // 4x4 window
+        decoder.windows[0].pen_row = 1;
+        decoder.windows[0].pen_column = 2;
+
+        // Row 15 (past rows[] entirely) and column 8 (past this window) are
+        // rejected, as in the C decoder: the pen stays where it was
+        decoder.handle_set_pen_location(&[0x0F, 0x01]);
+        assert_eq!(pen(&decoder), (1, 2));
+        decoder.handle_set_pen_location(&[0x01, 0x08]);
+        assert_eq!(pen(&decoder), (1, 2));
+
+        // The window's last cell is accepted
+        decoder.handle_set_pen_location(&[0x03, 0x03]);
+        assert_eq!(pen(&decoder), (3, 3));
+        cleanup_test_decoder(&mut decoder);
+    }
+
+    #[test]
+    fn test_process_character_with_no_current_window() {
+        // EXT1 + G2/G3 after DLW/RST used to index windows[-1] and panic
+        let mut decoder = setup_test_decoder_with_memory();
+        decoder.current_window = -1;
+        assert_eq!(decoder.handle_extended_char(&[0x20]), 1);
+        assert_eq!(decoder.handle_extended_char(&[0xA0]), 1);
+        assert_eq!(decoder.windows[0].pen_column, 0);
+        cleanup_test_decoder(&mut decoder);
+    }
+
+    #[test]
+    fn test_process_character_drops_pen_outside_grid() {
+        let mut decoder = setup_test_decoder_with_memory();
+        decoder.windows[0].pen_row = CCX_DTVCC_MAX_ROWS as i32;
+        decoder.process_character(dtvcc_symbol::new(0x41));
+        assert_eq!(decoder.windows[0].pen_row, CCX_DTVCC_MAX_ROWS as i32);
+        assert_eq!(decoder.windows[0].pen_column, 0);
+        cleanup_test_decoder(&mut decoder);
+    }
+
+    #[test]
+    fn test_handle_define_windows_too_many_rows_rejected() {
+        let mut decoder = get_zero_allocated_obj::<dtvcc_service_decoder>();
+        let mut timing = ccx_common_timing_ctx::default();
+        decoder.current_window = -1;
+
+        // Row-count field 0xF means 16 rows; rows[] holds 15. Rejected, as in
+        // the C decoder: the window stays undefined and is not made current
+        decoder.handle_define_windows(0, &[0x00, 0x00, 0x00, 0x0F, 0x1F, 0x08], &mut timing);
+        assert_eq!(decoder.windows[0].is_defined, 0);
+        assert_eq!(decoder.current_window, -1);
+
+        // 15 rows is accepted
+        decoder.handle_define_windows(0, &[0x00, 0x00, 0x00, 0x0E, 0x1F, 0x08], &mut timing);
+        assert_eq!(decoder.windows[0].is_defined, 1);
+        assert_eq!(decoder.windows[0].row_count, CCX_DTVCC_MAX_ROWS as i32);
+        assert_eq!(decoder.current_window, 0);
     }
 
     #[test]
@@ -1918,6 +2052,85 @@ mod test {
                 decoder.windows[0].rows[0].add(0).read(),
                 dtvcc_symbol::new(0x41)
             );
+        }
+    }
+
+    #[test]
+    fn test_process_cr_no_rollup_clears_emitted_rows_and_preserves_pen_state() {
+        use std::ffi::CString;
+
+        let mut decoder = get_zero_allocated_obj::<dtvcc_service_decoder>();
+        decoder.current_window = 0;
+        let mut tv = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        tv.service_number = 1;
+        decoder.tv = Box::into_raw(tv);
+
+        let window = &mut decoder.windows[0];
+        window.is_defined = 1;
+        window.visible = 1;
+        window.row_count = 2;
+        window.col_count = 4;
+        window.pen_row = 1;
+        window.pen_column = 3;
+        window.memory_reserved = 1;
+        window.is_empty = 0;
+        window.attribs.print_direction = dtvcc_window_pd::DTVCC_WINDOW_PD_LEFT_RIGHT as i32;
+        window.pen_color_pattern = dtvcc_pen_color {
+            fg_color: 0x0f,
+            ..Default::default()
+        };
+        window.pen_attribs_pattern = dtvcc_pen_attribs {
+            italic: 1,
+            ..Default::default()
+        };
+
+        let layout = Layout::array::<dtvcc_symbol>(CCX_DTVCC_MAX_COLUMNS as usize).unwrap();
+        for row in 0..CCX_DTVCC_MAX_ROWS as usize {
+            window.rows[row] = unsafe { alloc_zeroed(layout) } as *mut dtvcc_symbol;
+        }
+        unsafe {
+            *window.rows[0] = dtvcc_symbol::new(0x41);
+            *window.rows[1] = dtvcc_symbol::new(0x42);
+        }
+
+        let output = tempfile::NamedTempFile::new().unwrap();
+        let filename = CString::new(output.path().to_str().unwrap()).unwrap();
+        let mut encoder = get_zero_allocated_obj::<encoder_ctx>();
+        encoder.dtvcc_writers[0].fd = -1;
+        encoder.dtvcc_writers[0].filename = filename.as_ptr() as *mut _;
+        let mut timing = ccx_common_timing_ctx::default();
+
+        // No-rollup CR before the boundary must only advance the pen, leaving
+        // the partially populated window intact.
+        decoder.windows[0].row_count = 4;
+        decoder.process_cr(&mut encoder, &mut timing, true);
+        assert_eq!(decoder.windows[0].pen_row, 2);
+        unsafe {
+            assert_eq!(*decoder.windows[0].rows[0], dtvcc_symbol::new(0x41));
+            assert_eq!(*decoder.windows[0].rows[1], dtvcc_symbol::new(0x42));
+        }
+
+        decoder.windows[0].row_count = 2;
+        decoder.windows[0].pen_row = 1;
+        decoder.windows[0].pen_column = 3;
+
+        decoder.process_cr(&mut encoder, &mut timing, true);
+
+        assert_eq!(decoder.windows[0].pen_row, 1);
+        assert_eq!(decoder.windows[0].pen_column, 0);
+        unsafe {
+            assert_eq!(*decoder.windows[0].rows[0], dtvcc_symbol::default());
+            assert_eq!(*decoder.windows[0].rows[1], dtvcc_symbol::default());
+        }
+        assert_eq!(decoder.windows[0].is_empty, 1);
+        assert_eq!(decoder.windows[0].pen_color_pattern.fg_color, 0x0f);
+        assert_eq!(decoder.windows[0].pen_attribs_pattern.italic, 1);
+
+        for row_ptr in decoder.windows[0].rows.iter() {
+            unsafe { crate::decoder::window::dealloc_row(*row_ptr) };
+        }
+        unsafe {
+            drop(Box::from_raw(decoder.tv));
         }
     }
 }

@@ -328,8 +328,8 @@ static int parse_ad_track_desc(struct ccx_demuxer *demux, int len)
 				}
 				ad_track->ad_format = auxi_info[2];
 				ad_track->nb_field = auxi_info[3];
-				ad_track->field_size = *((int16_t *)(auxi_info + 4));	     // RB16(auxi_info + 4);
-				ad_track->packet_size = *((int16_t *)(auxi_info + 6)) * 256; // RB16(auxi_info + 6);
+				ad_track->field_size = RL16(auxi_info + 4);
+				ad_track->packet_size = RL16(auxi_info + 6) * 256;
 				debug("ad_format %d nb_field %d field_size %d packet_size %d track id %d\n",
 				      ad_track->ad_format, ad_track->nb_field, ad_track->field_size, ad_track->packet_size, ad_track->id);
 				break;
@@ -489,6 +489,7 @@ int parse_ad_cdp(unsigned char *cdp, size_t len, struct demuxer_data *data)
 	uint16_t cc_data_present;
 	uint16_t caption_service_active;
 	uint16_t cdp_header_sequence_counter;
+	unsigned char *cdp_start = cdp;
 
 	/* Do not accept packet whose length does not fit header and footer */
 	if (len < 11)
@@ -557,6 +558,18 @@ int parse_ad_cdp(unsigned char *cdp, size_t len, struct demuxer_data *data)
 		cc_count = *cdp++ & 0x1f;
 		debug("cc_count: %d\n", cc_count);
 
+		if ((size_t)(cc_count * 3) > len - (size_t)(cdp - cdp_start))
+		{
+			log("cc_count %d exceeds remaining CDP length\n", cc_count);
+			return CCX_EINVAL;
+		}
+
+		if (data->len + (size_t)(cc_count * 3) > BUFSIZE)
+		{
+			log("cc_data exceeds demuxer buffer capacity\n");
+			return CCX_ENOMEM;
+		}
+
 		for (int i = 0; i < cc_count * 3; i++)
 		{
 			data->buffer[data->len + i] = cdp[i];
@@ -580,10 +593,10 @@ int parse_ad_cdp(unsigned char *cdp, size_t len, struct demuxer_data *data)
 	}
 
 	/* check cdp footer */
-	if (*cdp == 0x74)
+	if ((size_t)(cdp - cdp_start) < len && *cdp == 0x74)
 	{
 		cdp++;
-		if (cdp_header_sequence_counter != RB16(cdp))
+		if ((size_t)(cdp - cdp_start) + 2 > len || cdp_header_sequence_counter != RB16(cdp))
 		{
 			log("Incomplete cdp packet\n");
 			return CCX_EINVAL;
@@ -926,6 +939,26 @@ static int parse_mpeg_packet(struct ccx_demuxer *demux, int len, struct demuxer_
 {
 	int ret = CCX_OK;
 	int result = 0;
+
+	/* len is the packet's mpeg_pic_size, taken straight from the file (a
+	   24-bit value). data->buffer is a fixed BUFSIZE allocation, so make
+	   sure the read fits before it writes past the end of the buffer. */
+	if (len < 0)
+	{
+		log("GXF: invalid mpeg packet size %d\n", len);
+		return CCX_EINVAL;
+	}
+	if ((size_t)data->len + (size_t)len > (size_t)BUFSIZE)
+	{
+		log("GXF: mpeg packet size %d does not fit the demuxer buffer; skipping\n", len);
+		result = buffered_skip(demux, len);
+		demux->past += result;
+		if (result != len)
+		{
+			ret = CCX_EOF;
+		}
+		return ret;
+	}
 
 	result = buffered_read(demux, data->buffer + data->len, len);
 	data->len += len;
