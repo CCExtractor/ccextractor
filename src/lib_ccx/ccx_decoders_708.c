@@ -420,7 +420,7 @@ void dtvcc_get_window_dimensions(dtvcc_window *window, int *x1, int *x2, int *y1
 		case DTVCC_ANCHOR_POINT_TOP_CENTER:
 			a_x1 = window->anchor_vertical;
 			a_x2 = window->anchor_vertical + window->row_count;
-			a_y1 = window->anchor_horizontal - window->col_count;
+			a_y1 = window->anchor_horizontal - window->col_count / 2;
 			a_y2 = window->anchor_horizontal + window->col_count / 2;
 			break;
 		case DTVCC_ANCHOR_POINT_TOP_RIGHT:
