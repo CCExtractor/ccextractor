@@ -82,7 +82,9 @@ void dtvcc_process_data(struct dtvcc_ctx *dtvcc,
 dtvcc_ctx *dtvcc_init(struct ccx_decoder_dtvcc_settings *opts)
 {
 	ccx_common_logging.debug_ftn(CCX_DMT_708, "[CEA-708] initializing dtvcc decoder\n");
-	dtvcc_ctx *ctx = (dtvcc_ctx *)malloc(sizeof(dtvcc_ctx));
+	// Zeroed like the Rust decoder (alloc_zeroed): dtvcc_windows_reset() leaves some window
+	// fields unset, and dtvcc_is_window_overlapping() reads them for all windows
+	dtvcc_ctx *ctx = (dtvcc_ctx *)calloc(1, sizeof(dtvcc_ctx));
 	if (!ctx)
 	{
 		ccx_common_logging.fatal_ftn(EXIT_NOT_ENOUGH_MEMORY, "[CEA-708] dtvcc_init");
@@ -114,7 +116,8 @@ dtvcc_ctx *dtvcc_init(struct ccx_decoder_dtvcc_settings *opts)
 
 		dtvcc_service_decoder *decoder = &ctx->decoders[i];
 		decoder->cc_count = 0;
-		decoder->tv = (dtvcc_tv_screen *)malloc(sizeof(dtvcc_tv_screen));
+		// Zeroed like the Rust decoder: the SCC writer reads old_cc_time_end before setting it
+		decoder->tv = (dtvcc_tv_screen *)calloc(1, sizeof(dtvcc_tv_screen));
 		if (!decoder->tv)
 			ccx_common_logging.fatal_ftn(EXIT_NOT_ENOUGH_MEMORY, "dtvcc_init");
 		decoder->tv->service_number = i + 1;
