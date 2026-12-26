@@ -365,11 +365,16 @@ struct lib_cc_decode *update_decoder_list_cinfo(struct lib_ccx_ctx *ctx, struct 
 					return dec_ctx;
 				continue;
 			}
-			/* Update private_data from cinfo if available.
+			/* Update private_data and codec from cinfo if available.
 			   This is needed after PAT changes when dinit_cap() freed the old context
-			   and a new cap_info was created with a new codec_private_data. */
+			   and a new cap_info was created with a new codec_private_data.
+			   Keep codec in sync with private_data so dinit_libraries() calls the
+			   matching close function when the active stream's codec changes. */
 			if (cinfo && cinfo->codec_private_data)
+			{
 				dec_ctx->private_data = cinfo->codec_private_data;
+				dec_ctx->codec = cinfo->codec;
+			}
 			return dec_ctx;
 		}
 
