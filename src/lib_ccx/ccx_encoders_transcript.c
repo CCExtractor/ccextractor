@@ -93,6 +93,7 @@ int write_cc_bitmap_as_transcript(struct cc_subtitle *sub, struct encoder_ctx *c
 			}
 
 			write_wrapped(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
+			context->transcript_written_subs++;
 		}
 	}
 #endif
@@ -372,6 +373,7 @@ int write_cc_buffer_as_transcript2(struct eia608_screen *data, struct encoder_ct
 
 	if (wrote_something)
 	{
+		context->transcript_written_subs++;
 		ret = write(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
 		if (ret < context->encoded_end_frame_length)
 		{
