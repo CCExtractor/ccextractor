@@ -1447,7 +1447,9 @@ void process_telx_packet(struct TeletextCtx *ctx, data_unit_t data_unit_id, tele
 		for (uint8_t i = 0; i < 40; i++)
 		{
 			if (ctx->page_buffer.g2_char_present[y][i] == 0)
+			{
 				ctx->page_buffer.text[y][i] = packet->data[i];
+			}
 		}
 		ctx->page_buffer.tainted = YES;
 		if (ctx->current_page_idx >= 0 && memchr(packet->data, 0x0b, 40) != NULL)
