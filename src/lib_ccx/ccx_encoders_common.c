@@ -1078,6 +1078,30 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 				for (int i = 0; i < CCX_DECODER_608_SCREEN_ROWS; ++i)
 					correct_spelling_and_censor_words(context, data->characters[i], CCX_DECODER_608_SCREEN_WIDTH);
 
+				// A used row can contain only spaces. Skip it before writing cue
+				// headers, choosing SSA positions or looking for speaker changes.
+				if (context->trim_subs && (context->write_format == CCX_OF_SRT ||
+							   context->write_format == CCX_OF_SSA ||
+							   context->write_format == CCX_OF_SAMI))
+				{
+					int has_text = 0;
+					for (int i = 0; i < CCX_DECODER_608_SCREEN_ROWS; i++)
+					{
+						if (!data->row_used[i])
+						{
+							continue;
+						}
+						int first, last;
+						find_limit_characters(data->characters[i], &first, &last, CCX_DECODER_608_SCREEN_WIDTH);
+						data->row_used[i] = first >= 0;
+						has_text |= data->row_used[i];
+					}
+					if (!has_text)
+					{
+						continue;
+					}
+				}
+
 				switch (context->write_format)
 				{
 					case CCX_OF_CCD:
