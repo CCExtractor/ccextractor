@@ -1,11 +1,45 @@
 #include "lib_ccx.h"
 #include "ccextractor.h"
 #include "ccx_common_option.h"
+#include <sys/types.h>
+#include <sys/stat.h>
 #ifdef _WIN32
 #include <io.h>
 #else
 #include <unistd.h>
 #endif
+
+// Size of the output file if it is a regular file that we opened by name, else -1.
+// Unlike lseek(), this does not move the offset of a shared descriptor such as stdin.
+long long output_file_size(struct ccx_s_write *wb)
+{
+	struct stat st;
+	if (wb->filename == NULL || wb->fh < 0 || fstat(wb->fh, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG)
+	{
+		return -1;
+	}
+	return st.st_size;
+}
+
+// Close the output file, and delete it if nothing was written to it
+void close_output_file(struct ccx_s_write *wb)
+{
+	if (wb->fh > 0)
+	{
+		// Check if the file is empty before closing (-1 for /dev/null, pipes, ...)
+		long long file_size = output_file_size(wb);
+		close(wb->fh);
+
+		// Delete empty output files to avoid generating useless 0-byte files
+		// This commonly happens with -12 option when one field has no captions
+		if (file_size == 0)
+		{
+			unlink(wb->filename);
+			mprint("Deleted empty output file: %s\n", wb->filename);
+		}
+	}
+	wb->fh = -1;
+}
 
 void dinit_write(struct ccx_s_write *wb)
 {
@@ -13,20 +47,7 @@ void dinit_write(struct ccx_s_write *wb)
 	{
 		return;
 	}
-	if (wb->fh > 0)
-	{
-		// Check if the file is empty before closing
-		off_t file_size = lseek(wb->fh, 0, SEEK_END);
-		close(wb->fh);
-
-		// Delete empty output files to avoid generating useless 0-byte files
-		// This commonly happens with -12 option when one field has no captions
-		if (file_size == 0 && wb->filename != NULL)
-		{
-			unlink(wb->filename);
-			mprint("Deleted empty output file: %s\n", wb->filename);
-		}
-	}
+	close_output_file(wb);
 	freep(&wb->filename);
 	freep(&wb->original_filename);
 	if (wb->with_semaphore && wb->semaphore_filename)

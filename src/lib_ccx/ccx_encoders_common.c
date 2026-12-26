@@ -225,6 +225,10 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 {
 	int used;
 	int header_size = 0;
+	// For switch_output_file(): -1 unless this is a regular file that was empty before the
+	// header (not with --append on an existing file, not stdout, /dev/null or no file at all)
+	long long start = output_file_size(out);
+	out->header_end = -1;
 	switch (ctx->write_format)
 	{
 		case CCX_OF_CCD:
@@ -355,6 +359,10 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 			break;
 	}
 
+	if (start == 0)
+	{
+		out->header_end = output_file_size(out);
+	}
 	return 0;
 }
 
@@ -1405,6 +1413,22 @@ unsigned int get_font_encoded(struct encoder_ctx *ctx, unsigned char *buffer, in
 	return (unsigned)(buffer - orig); // Return length
 }
 
+// The first switch_output_file() call closes the file that init_write() opened for the
+// whole input. When every track gets its own file, nothing but the header was written to it.
+// A file that held other data before this run (--append) is never deleted.
+static int is_unused_base_file(struct ccx_s_write *out)
+{
+	if (out->original_filename == NULL || strcmp(out->filename, out->original_filename) != 0 || out->header_end < 0)
+	{
+		return 0;
+	}
+	if (out->spupng_data != NULL)
+	{
+		return spumux_is_empty(out);
+	}
+	return output_file_size(out) == out->header_end;
+}
+
 void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, int track_id)
 {
 	// Do nothing when in "report" mode
@@ -1414,9 +1438,30 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 	}
 
 	if (enc_ctx->out->filename != NULL)
-	{ // Close and release the previous handle
-		free(enc_ctx->out->filename);
-		close(enc_ctx->out->fh);
+	{
+		if (is_unused_base_file(enc_ctx->out))
+		{ // Close it without a footer and delete it
+			if (enc_ctx->out->spupng_data != NULL)
+			{
+				close_spumux_without_footer(enc_ctx->out);
+			}
+			else
+			{
+				close(enc_ctx->out->fh);
+			}
+			enc_ctx->out->fh = -1;
+			unlink(enc_ctx->out->filename);
+			mprint("Deleted unused output file: %s\n", enc_ctx->out->filename);
+		}
+		else
+		{ // Write the footer, then close the file and delete it if it is empty
+			if (enc_ctx->out->fh != -1 && !enc_ctx->out->temporarily_closed)
+			{
+				write_subtitle_file_footer(enc_ctx, enc_ctx->out);
+			}
+			close_output_file(enc_ctx->out);
+		}
+		freep(&enc_ctx->out->filename);
 	}
 	const char *ext = get_file_extension(ctx->write_format);
 	char suffix[32];
@@ -1434,6 +1479,8 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 	// Reset counters as we switch output file.
 	enc_ctx->cea_708_counter = 0;
 	enc_ctx->srt_counter = 0;
+	// The new file needs its own WebVTT header block (see write_subtitle_file_footer())
+	enc_ctx->wrote_webvtt_header = 0;
 }
 
 /**
