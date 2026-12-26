@@ -749,7 +749,9 @@ int process_mpeg2_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_fr
 	// The MCC writer reads the caption time from the encoder. Share it only for MCC, as
 	// general_loop.c's raw path does: the decoder (and its timing) is freed before the encoder.
 	if (enc_ctx && dec_ctx->write_format == CCX_OF_MCC)
+	{
 		enc_ctx->timing = dec_ctx->timing;
+	}
 	// Set timing from frame timestamp
 	set_current_pts(dec_ctx->timing, frame.FTS * (MPEG_CLOCK_FREQ / 1000));
 	set_fts(dec_ctx->timing);
@@ -768,7 +770,9 @@ int process_avc_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_fram
 	// The MCC writer reads the caption time from the encoder. Share it only for MCC, as
 	// general_loop.c's raw path does: the decoder (and its timing) is freed before the encoder.
 	if (enc_ctx && dec_ctx->write_format == CCX_OF_MCC)
+	{
 		enc_ctx->timing = dec_ctx->timing;
+	}
 
 	// Delete
 	// Inspired by set_fts(struct ccx_common_timing_ctx *ctx)
@@ -815,7 +819,9 @@ int process_hevc_frame_mkv(struct matroska_ctx *mkv_ctx, struct matroska_avc_fra
 	// The MCC writer reads the caption time from the encoder. Share it only for MCC, as
 	// general_loop.c's raw path does: the decoder (and its timing) is freed before the encoder.
 	if (enc_ctx && dec_ctx->write_format == CCX_OF_MCC)
+	{
 		enc_ctx->timing = dec_ctx->timing;
+	}
 
 	// Set timing
 	set_current_pts(dec_ctx->timing, frame.FTS * (MPEG_CLOCK_FREQ / 1000));
@@ -2108,7 +2114,9 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	// With MCC, mcc_encode_cc_data() sets saw_caption_block when it writes the file header.
 	struct lib_cc_decode *dec_ctx = update_decoder_list(ctx);
 	if (dec_ctx->write_format == CCX_OF_MCC && dec_ctx->saw_caption_block)
+	{
 		got_output = 1;
+	}
 
 	matroska_free_all(mkv_ctx);
 
