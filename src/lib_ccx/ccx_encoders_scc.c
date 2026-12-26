@@ -971,7 +971,9 @@ void add_timestamp(const struct encoder_ctx *context, LLONG time, const bool dis
 	int max_frames = (int)ceilf(fps);
 	int frame = (int)(milli * fps / 1000.0f);
 	if (frame >= max_frames)
+	{
 		frame = max_frames - 1;
+	}
 	fdprintf(context->out->fh, "%02u:%02u:%02u:%02d\t", hour, minute, second, frame);
 }
 
