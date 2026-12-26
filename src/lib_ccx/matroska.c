@@ -279,8 +279,10 @@ void parse_segment_info(struct matroska_ctx *mkv_ctx)
 			{
 				// In Segment Ticks, the same unit as the block timestamps
 				double duration = read_vint_block_float(file);
-				if (duration > 0 && duration < 1e15)
+				if (duration > 0 && duration < MATROSKA_MAX_SEGMENT_DURATION)
+				{
 					mkv_ctx->segment_duration = (ULLONG)(duration + 0.5);
+				}
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			}
 			case MATROSKA_SEGMENT_INFO_DATE_UTC:
@@ -1763,16 +1765,22 @@ static void save_vobsub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_
 static void set_last_cues_end(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *track)
 {
 	if (track->sentence_count == 0)
+	{
 		return;
+	}
 	ULLONG last_start = track->sentences[track->sentence_count - 1]->time_start;
-	ULLONG end = last_start + 5000;
+	ULLONG end = last_start + MATROSKA_DEFAULT_LAST_CUE_MS;
 	if (mkv_ctx->segment_duration > last_start)
+	{
 		end = mkv_ctx->segment_duration;
+	}
 	// The last cue and the cues that start together with it
 	for (int i = track->sentence_count - 1; i >= 0 && track->sentences[i]->time_start == last_start; i--)
 	{
 		if (track->sentences[i]->time_end == ULONG_MAX)
+		{
 			track->sentences[i]->time_end = end;
+		}
 	}
 }
 

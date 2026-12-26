@@ -141,6 +141,10 @@
 /* Other defines */
 #define MATROSKA_MAX_ID_LENGTH 4
 #define MAX_FILE_NAME_SIZE 260
+// End of a last text cue without BlockDuration when Info/Duration is not known, in ms (VOBSUB uses 5 s too)
+#define MATROSKA_DEFAULT_LAST_CUE_MS 5000
+// Info/Duration limit in Segment Ticks (~31,700 years at 1 ms): keeps the double -> ULLONG cast defined and exact (< 2^53)
+#define MATROSKA_MAX_SEGMENT_DURATION 1e15
 
 /* Enums */
 enum matroska_track_entry_type
