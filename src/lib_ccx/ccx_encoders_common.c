@@ -1107,7 +1107,8 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 					case CCX_OF_SIMPLE_XML:
 						if (ccx_options.keep_output_closed && context->out->temporarily_closed)
 						{
-							temporarily_open_output(context->out);
+							if (temporarily_open_output(context->out) != EXIT_OK)
+								fatal(CCX_COMMON_EXIT_FILE_CREATION_FAILED, "Failed to reopen output file %s: %s\n", context->out->filename, strerror(errno));
 							write_subtitle_file_header(context, context->out);
 						}
 						wrote_something = write_cc_buffer_as_simplexml(data, context);
