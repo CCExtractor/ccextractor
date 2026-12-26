@@ -316,6 +316,13 @@ static int mxf_read_cdp_data(struct ccx_demuxer *demux, int size, struct demuxer
 	if ((cc_count * 3) > (size - len - 4))
 		log("Incomplete CDP packet\n");
 
+	// A frame can carry many CDPs and they all go to the same buffer
+	if (data->len + (size_t)(cc_count * 3) > BUFSIZE)
+	{
+		log("cc_data exceeds demuxer buffer capacity\n");
+		goto error;
+	}
+
 	ret = buffered_read(demux, data->buffer + data->len, cc_count * 3);
 	// Log first few bytes of cc_data for debugging
 	if (cc_count > 0)
@@ -340,9 +347,9 @@ error:
 }
 
 /**
- *  Here is the 16 bytes header before CDP:
+ *  An ANC frame element starts with the number of ANC packets in it (2 bytes).
+ *  Then every packet has its own 14 byte header:
  * (bytes) - desc
- * (2) - Number of ANC packets
  * (2) - VANC Line number
  * (1) - Wrapping type (bit 4 is HANC if set, VANC if not).
  *
@@ -366,23 +373,28 @@ error:
  *      11 == 8 bit color difference with parity
  *      12 == 8 bit luma & color difference with parity
  *
- * (2) - payload sample count (bytes following 16 bytes header)
- * (4) - Data Size with Padding
+ * (2) - payload sample count
+ * (4) - Data Size with Padding (bytes following the 14 byte header)
  * (4) - Always 0x01 ( 0x00 0x00 0x00 0x01)
  *
  * After Header There comes DID and SDID
  * DID 0x61 (did could be 0x80 as well)
  * SDID 0x01 for CEA-708 0x02 for EIA-608 )
+ *
+ * Captions can share the frame with other ANC packets (AFD, time code, ...),
+ * in any order, so packets that are not captions are skipped.
  */
 static int mxf_read_vanc_data(struct ccx_demuxer *demux, uint64_t size, struct demuxer_data *data)
 {
 	int len = 0;
 	int ret;
+	int nb_packets;
 	int cdp_size;
-	unsigned char vanc_header[16];
+	uint32_t payload_size;
+	uint64_t payload_end;
+	unsigned char vanc_header[14];
 	uint8_t DID;
 	uint8_t SDID;
-	// uint8_t count; /* Currently unused */
 
 	if (size < 19)
 	{
@@ -390,48 +402,66 @@ static int mxf_read_vanc_data(struct ccx_demuxer *demux, uint64_t size, struct d
 		goto error;
 	}
 
-	ret = buffered_read(demux, vanc_header, 16);
+	nb_packets = buffered_get_be16(demux);
+	len += 2;
 
-	demux->past += ret;
-	if (ret < 16)
-		return CCX_EOF;
-	len += ret;
-
-	debug("VANC header: num_packets=%d, line=0x%02x%02x, wrap_type=0x%02x, sample_config=0x%02x\n",
-	      vanc_header[1], vanc_header[2], vanc_header[3], vanc_header[4], vanc_header[5]);
-
-	for (int i = 0; i < vanc_header[1]; i++)
+	for (int i = 0; i < nb_packets; i++)
 	{
+		// Header, then at least DID, SDID and data count
+		if (size - len < sizeof(vanc_header) + 3)
+		{
+			log("Incomplete anc packet %d of %d\n", i + 1, nb_packets);
+			goto error;
+		}
+
+		ret = buffered_read(demux, vanc_header, sizeof(vanc_header));
+		demux->past += ret;
+		if (ret < sizeof(vanc_header))
+			return CCX_EOF;
+		len += ret;
+
+		payload_size = RB32(vanc_header + 6);
+		debug("VANC packet %d of %d: line=0x%02x%02x, wrap_type=0x%02x, sample_config=0x%02x, payload_size=%u\n",
+		      i + 1, nb_packets, vanc_header[0], vanc_header[1], vanc_header[2], vanc_header[3], payload_size);
+		if (payload_size < 3 || payload_size > size - len)
+		{
+			log("Invalid anc packet size(%u) in anc data(%" PRIu64 ")\n", payload_size, size);
+			goto error;
+		}
+		payload_end = (uint64_t)len + payload_size;
+
 		DID = buffered_get_byte(demux);
-		len++;
-		debug("VANC packet %d: DID=0x%02x\n", i, DID);
+		SDID = buffered_get_byte(demux);
+		cdp_size = buffered_get_byte(demux);
+		len += 3;
+		debug("VANC packet %d: DID=0x%02x, SDID=0x%02x, cdp_size=%d\n", i + 1, DID, SDID, cdp_size);
+
 		if (!(DID == 0x61 || DID == 0x80))
 		{
 			debug("DID 0x%02x not recognized as caption DID\n", DID);
-			goto error;
 		}
-
-		SDID = buffered_get_byte(demux);
-		len++;
-		debug("VANC packet %d: SDID=0x%02x\n", i, SDID);
-		if (SDID == 0x01)
-			debug("Caption Type 708\n");
-		else if (SDID == 0x02)
-			debug("Caption Type 608\n");
-
-		cdp_size = buffered_get_byte(demux);
-		debug("VANC packet %d: cdp_size=%d\n", i, cdp_size);
-		if (cdp_size + 19 > size)
+		else if (cdp_size > payload_end - len)
 		{
-			log("Incomplete cdp(%d) in anc data(%" PRIu64 ")\n", cdp_size, size);
-			goto error;
+			log("Incomplete cdp(%d) in anc packet(%u)\n", cdp_size, payload_size);
 		}
-		len++;
+		else
+		{
+			if (SDID == 0x01)
+				debug("Caption Type 708\n");
+			else if (SDID == 0x02)
+				debug("Caption Type 608\n");
 
-		ret = mxf_read_cdp_data(demux, cdp_size, data);
-		debug("mxf_read_cdp_data returned %d, data->len=%d\n", ret, data->len);
+			ret = mxf_read_cdp_data(demux, cdp_size, data);
+			debug("mxf_read_cdp_data returned %d, data->len=%d\n", ret, data->len);
+			len += ret;
+		}
+
+		// Checksum and padding, or the whole packet if it is not captions
+		if (len > payload_end)
+			goto error;
+		ret = buffered_skip(demux, payload_end - len);
+		demux->past += ret;
 		len += ret;
-		// len += (3 + count + 4);
 	}
 
 error:
