@@ -360,7 +360,9 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 	}
 
 	if (start == 0)
+	{
 		out->header_end = output_file_size(out);
+	}
 	return 0;
 }
 
@@ -1399,9 +1401,13 @@ unsigned int get_font_encoded(struct encoder_ctx *ctx, unsigned char *buffer, in
 static int is_unused_base_file(struct ccx_s_write *out)
 {
 	if (out->original_filename == NULL || strcmp(out->filename, out->original_filename) != 0 || out->header_end < 0)
+	{
 		return 0;
+	}
 	if (out->spupng_data != NULL)
+	{
 		return spumux_is_empty(out);
+	}
 	return output_file_size(out) == out->header_end;
 }
 
@@ -1418,9 +1424,13 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 		if (is_unused_base_file(enc_ctx->out))
 		{ // Close it without a footer and delete it
 			if (enc_ctx->out->spupng_data != NULL)
+			{
 				close_spumux_without_footer(enc_ctx->out);
+			}
 			else
+			{
 				close(enc_ctx->out->fh);
+			}
 			enc_ctx->out->fh = -1;
 			unlink(enc_ctx->out->filename);
 			mprint("Deleted unused output file: %s\n", enc_ctx->out->filename);
@@ -1428,7 +1438,9 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 		else
 		{ // Write the footer, then close the file and delete it if it is empty
 			if (enc_ctx->out->fh != -1 && !enc_ctx->out->temporarily_closed)
+			{
 				write_subtitle_file_footer(enc_ctx, enc_ctx->out);
+			}
 			close_output_file(enc_ctx->out);
 		}
 		freep(&enc_ctx->out->filename);

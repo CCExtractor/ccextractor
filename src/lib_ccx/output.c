@@ -15,7 +15,9 @@ long long output_file_size(struct ccx_s_write *wb)
 {
 	struct stat st;
 	if (wb->filename == NULL || wb->fh < 0 || fstat(wb->fh, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG)
+	{
 		return -1;
+	}
 	return st.st_size;
 }
 
