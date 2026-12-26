@@ -115,6 +115,36 @@ ULLONG read_vint_block_int(FILE *file)
 	return res;
 }
 
+// An EBML float: 0, 4 or 8 bytes, big-endian IEEE 754
+static double read_vint_block_float(FILE *file)
+{
+	ULLONG len = read_vint_length(file);
+	UBYTE *s = read_byte_block(file, len);
+
+	uint64_t bits = 0;
+	for (int i = 0; i < len; i++)
+	{
+		bits <<= 8;
+		bits += s[i];
+	}
+	free(s);
+
+	if (len == 4)
+	{
+		uint32_t bits32 = (uint32_t)bits;
+		float value;
+		memcpy(&value, &bits32, sizeof(value));
+		return value;
+	}
+	if (len == 8)
+	{
+		double value;
+		memcpy(&value, &bits, sizeof(value));
+		return value;
+	}
+	return 0;
+}
+
 char *read_vint_block_string(FILE *file)
 {
 	return read_vint_block_signed(file);
@@ -195,8 +225,9 @@ void parse_ebml(FILE *file)
 	}
 }
 
-void parse_segment_info(FILE *file)
+void parse_segment_info(struct matroska_ctx *mkv_ctx)
 {
+	FILE *file = mkv_ctx->file;
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
 
@@ -245,8 +276,15 @@ void parse_segment_info(FILE *file)
 				mprint("Timecode scale: " LLD "\n", read_vint_block_int(file));
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_INFO_DURATION:
-				read_vint_block_skip(file);
+			{
+				// In Segment Ticks, the same unit as the block timestamps
+				double duration = read_vint_block_float(file);
+				if (duration > 0 && duration < MATROSKA_MAX_SEGMENT_DURATION)
+				{
+					mkv_ctx->segment_duration = (ULLONG)(duration + 0.5);
+				}
 				MATROSKA_SWITCH_BREAK(code, code_len);
+			}
 			case MATROSKA_SEGMENT_INFO_DATE_UTC:
 				read_vint_block_skip(file);
 				MATROSKA_SWITCH_BREAK(code, code_len);
@@ -1303,7 +1341,7 @@ void parse_segment(struct matroska_ctx *mkv_ctx)
 				read_vint_block_skip(file);
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_INFO:
-				parse_segment_info(file);
+				parse_segment_info(mkv_ctx);
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			case MATROSKA_SEGMENT_CLUSTER:
 				// read_vint_block_skip(file);
@@ -1721,6 +1759,31 @@ static void save_vobsub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_
 	free(idx_filename);
 }
 
+/* A block without BlockDuration lasts until the next block; its time_end is ULONG_MAX and the
+   writers cut it at the next cue. The cues at the end of the track have no next cue, so they last
+   until the end of the segment (Info/Duration), or 5 seconds when that is not known, like VOBSUB. */
+static void set_last_cues_end(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *track)
+{
+	if (track->sentence_count == 0)
+	{
+		return;
+	}
+	ULLONG last_start = track->sentences[track->sentence_count - 1]->time_start;
+	ULLONG end = last_start + MATROSKA_DEFAULT_LAST_CUE_MS;
+	if (mkv_ctx->segment_duration > last_start)
+	{
+		end = mkv_ctx->segment_duration;
+	}
+	// The last cue and the cues that start together with it
+	for (int i = track->sentence_count - 1; i >= 0 && track->sentences[i]->time_start == last_start; i--)
+	{
+		if (track->sentences[i]->time_end == ULONG_MAX)
+		{
+			track->sentences[i]->time_end = end;
+		}
+	}
+}
+
 void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *track)
 {
 	char *filename;
@@ -1768,6 +1831,8 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 
 	if (track->header != NULL)
 		write_wrapped(desc, track->header, strlen(track->header));
+
+	set_last_cues_end(mkv_ctx, track);
 
 	for (int i = 0; i < track->sentence_count; i++)
 	{
@@ -2061,6 +2126,7 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	mkv_ctx->sub_tracks_count = 0;
 	mkv_ctx->sentence_count = 0;
 	mkv_ctx->current_second = 0;
+	mkv_ctx->segment_duration = 0;
 	mkv_ctx->filename = ctx->inputfile[ctx->current_file];
 	mkv_ctx->file = create_file(ctx);
 	if (mkv_ctx->file == NULL)

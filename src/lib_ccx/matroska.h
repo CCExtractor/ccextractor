@@ -141,6 +141,10 @@
 /* Other defines */
 #define MATROSKA_MAX_ID_LENGTH 4
 #define MAX_FILE_NAME_SIZE 260
+// End of a last text cue without BlockDuration when Info/Duration is not known, in ms (VOBSUB uses 5 s too)
+#define MATROSKA_DEFAULT_LAST_CUE_MS 5000
+// Info/Duration limit in Segment Ticks (~31,700 years at 1 ms): keeps the double -> ULLONG cast defined and exact (< 2^53)
+#define MATROSKA_MAX_SEGMENT_DURATION 1e15
 
 /* Enums */
 enum matroska_track_entry_type
@@ -257,6 +261,7 @@ struct matroska_ctx
 	int sentence_count;
 	char *filename;
 	ULLONG current_second;
+	ULLONG segment_duration; // Info/Duration in Segment Ticks, 0 if not known
 	FILE *file;
 };
 
@@ -276,7 +281,7 @@ char *read_vint_block_string(FILE *file);
 void read_vint_block_skip(FILE *file);
 
 void parse_ebml(FILE *file);
-void parse_segment_info(FILE *file);
+void parse_segment_info(struct matroska_ctx *mkv_ctx);
 struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct matroska_ctx *mkv_ctx, ULLONG cluster_timecode);
 void parse_segment_cluster_block_group(struct matroska_ctx *mkv_ctx, ULLONG cluster_timecode);
 void parse_segment_cluster(struct matroska_ctx *mkv_ctx);
