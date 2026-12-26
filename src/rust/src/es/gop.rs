@@ -3,7 +3,7 @@ use crate::libccxr_exports::time::{
     ccxr_calculate_ms_gop_time, ccxr_get_fts_max, ccxr_gop_accepted, ccxr_print_debug_timing,
     ccxr_set_current_pts, ccxr_set_fts,
 };
-use crate::process_hdcc;
+use crate::sequencing::process_hdcc;
 use crate::{
     ccx_options, current_fps, first_gop_time, frames_since_ref_time, fts_at_gop_start, gop_time,
     total_frames_count, MPEG_CLOCK_FREQ,

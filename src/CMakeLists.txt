@@ -315,8 +315,7 @@ target_include_directories (ccextractor PUBLIC ${EXTRA_INCLUDES})
 if (NOT WIN32 AND NOT APPLE)
   target_link_options (ccextractor PRIVATE
     -Wl,--undefined=decode_vbi
-    -Wl,--undefined=do_cb
-    -Wl,--undefined=store_hdcc)
+    -Wl,--undefined=do_cb)
   if (WITH_FFMPEG)
     target_link_options (ccextractor PRIVATE
       -Wl,--undefined=ccx_mp4_process_avc_sample
