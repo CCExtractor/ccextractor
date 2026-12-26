@@ -418,10 +418,21 @@ int start_ccx()
 		curl_easy_cleanup(curl);
 	curl_global_cleanup();
 #endif
-	dinit_libraries(&ctx);
+	// Subtitles were found but not one line could be written in the requested
+	// output format, which is not a successful run. The decision is taken in
+	// dinit_libraries(): tearing the decoders down can still flush a pending
+	// subtitle and write it, and the encoders are freed after that flush.
+	int nothing_written = dinit_libraries(&ctx);
 
-	if (!ret)
+	if (nothing_written)
+	{
+		mprint("\nNo captions could be written in the requested output format.\n");
+		ret = 0;
+	}
+	else if (!ret)
+	{
 		mprint("\nNo captions were found in input.\n");
+	}
 
 	print_end_msg();
 

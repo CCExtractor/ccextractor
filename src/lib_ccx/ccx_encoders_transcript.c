@@ -9,6 +9,9 @@
 #include "ccx_encoders_helpers.h"
 #include "lib_ccx.h"
 
+unsigned int transcript_written_subs = 0;
+unsigned int transcript_dropped_subs = 0;
+
 int write_cc_bitmap_as_transcript(struct cc_subtitle *sub, struct encoder_ctx *context)
 {
 	int ret = 0;
@@ -93,6 +96,7 @@ int write_cc_bitmap_as_transcript(struct cc_subtitle *sub, struct encoder_ctx *c
 			}
 
 			write_wrapped(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
+			transcript_written_subs++;
 		}
 	}
 #endif
@@ -214,10 +218,18 @@ int write_cc_subtitle_as_transcript(struct cc_subtitle *sub, struct encoder_ctx 
 
 		} while ((str = strtok_r(NULL, "\r\n", &save_str)));
 
-		ret = write(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
-		if (ret < context->encoded_end_frame_length)
+		if (wrote_something)
 		{
-			mprint("Warning:Loss of data\n");
+			transcript_written_subs++;
+			ret = write(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
+			if (ret < context->encoded_end_frame_length)
+			{
+				mprint("Warning:Loss of data\n");
+			}
+		}
+		else
+		{
+			transcript_dropped_subs++;
 		}
 
 		freep(&sub->data);
@@ -364,6 +376,7 @@ int write_cc_buffer_as_transcript2(struct eia608_screen *data, struct encoder_ct
 
 	if (wrote_something)
 	{
+		transcript_written_subs++;
 		ret = write(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
 		if (ret < context->encoded_end_frame_length)
 		{
