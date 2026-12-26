@@ -15,6 +15,7 @@ typedef struct
 {
 	int track_id;
 	uint8_t track_number[4];
+	struct ccx_rational edit_rate;
 } MXFTrack;
 
 typedef struct MXFContext
