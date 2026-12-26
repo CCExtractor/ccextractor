@@ -707,6 +707,13 @@ static int process_clcp(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 				return -1;
 			}
 
+			if (ctx->write_format == CCX_OF_MCC)
+			{
+				// MCC stores the raw cc_data, so there is nothing to decode
+				mcc_encode_cc_data(enc_ctx, dec_ctx, cc_data, cc_count);
+				return atom_length;
+			}
+
 			ctx->dec_global_setting->settings_dtvcc->enabled = 1;
 			unsigned char temp[4];
 			for (int cc_i = 0; cc_i < cc_count; cc_i++, cc_data += 3)
@@ -737,16 +744,23 @@ static int process_clcp(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 					dbg_print(CCX_DMT_PARSE, "MP4-708: atom skipped (cc_type < 2)\n");
 					continue;
 				}
+				if (ctx->write_format == CCX_OF_RCWT)
+				{
+					// RCWT stores the raw cc_data too
+					writercwtdata(dec_ctx, cc_data, dec_sub);
+					if (dec_sub->got_output)
+					{
+						*mp4_ret = 1;
+						encode_sub(enc_ctx, dec_sub);
+						dec_sub->got_output = 0;
+					}
+				}
 #ifndef DISABLE_RUST
 				ccxr_dtvcc_process_data(dec_ctx->dtvcc_rust, cc_valid, cc_type, temp[2], temp[3]);
 #else
 				dtvcc_process_data(dec_ctx->dtvcc, (unsigned char *)temp);
 #endif
 				cb_708++;
-			}
-			if (ctx->write_format == CCX_OF_MCC)
-			{
-				mcc_encode_cc_data(enc_ctx, dec_ctx, cc_data, cc_count);
 			}
 		}
 		else // subtype == GF_ISOM_SUBTYPE_C608
