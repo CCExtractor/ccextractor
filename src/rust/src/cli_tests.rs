@@ -398,6 +398,35 @@ fn test_update_logger_target_syncs_parsed_debug_flags() {
 
 #[test]
 #[serial]
+fn test_update_logger_target_syncs_stdout_with_708() {
+    let _guard = PARSE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = LoggerRestoreGuard::capture();
+    let args = ["ccextractor", "input.ts", "--stdout", "--out=srt", "--708"];
+    let arguments: Vec<CString> = args.iter().map(|arg| CString::new(*arg).unwrap()).collect();
+    let mut argv: Vec<*mut std::os::raw::c_char> = arguments
+        .iter()
+        .map(|arg| arg.as_ptr().cast_mut())
+        .collect();
+
+    unsafe {
+        ccx_options = std::mem::zeroed();
+        tlt_config = std::mem::zeroed();
+        ccx_options.messages_target = 1; // CCX_MESSAGES_STDOUT
+        ccxr_init_basic_logger();
+        assert_eq!(ccxr_parse_parameters(argv.len() as _, argv.as_mut_ptr()), 0);
+        ccxr_update_logger_target();
+    }
+
+    let guard = logger().expect("logger must be initialized");
+    assert_eq!(guard.target(), OutputTarget::Stderr);
+    assert!(guard
+        .debug_mask()
+        .normal_mask()
+        .contains(DebugMessageFlag::DECODER_708));
+}
+
+#[test]
+#[serial]
 fn test_update_logger_target_updates_target_from_c_options() {
     let _guard = PARSE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _restore = LoggerRestoreGuard::capture();

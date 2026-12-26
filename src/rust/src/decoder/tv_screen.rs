@@ -62,7 +62,9 @@ impl dtvcc_tv_screen {
     pub fn writer_output(&self, writer: &mut Writer) -> Result<(), String> {
         debug!(
             "dtvcc_writer_output: writing... [{:?}][{}]",
-            unsafe { CStr::from_ptr(writer.writer_ctx.filename) },
+            // null with --stdout
+            (!writer.writer_ctx.filename.is_null())
+                .then(|| unsafe { CStr::from_ptr(writer.writer_ctx.filename) }),
             writer.writer_ctx.fd
         );
 
@@ -1026,5 +1028,56 @@ mod test {
             .expect_err("creating a file over a directory must fail");
         assert!(err.contains(&path), "error should name the file: {}", err);
         assert_eq!(writer_ctx.fd, -1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_writer_output_stdout_null_filename_with_708_logger() {
+        // With --stdout --708, ccxr_init_logger() enables debug!() while
+        // writer_ctx.filename is NULL and fd points to stdout.
+        use std::fs::File;
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::io::{FromRawFd, IntoRawFd};
+        use tempfile::tempfile;
+
+        crate::ccxr_init_logger();
+
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+        screen.time_ms_show = 1500;
+        screen.time_ms_hide = 2500;
+        screen.cc_count = 1;
+
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        writer_ctx.fd = tempfile()
+            .expect("Failed to create temp file")
+            .into_raw_fd();
+        writer_ctx.filename = std::ptr::null_mut();
+        writer_ctx.cd = (-1_isize) as iconv_t;
+        let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            0,
+            ccx_output_format::CCX_OF_SRT,
+            &mut writer_ctx,
+            1,
+            &transcript_settings,
+            0,
+            b"\r\n",
+        );
+
+        let result = screen.writer_output(&mut writer);
+        assert!(
+            result.is_ok(),
+            "writer_output should handle NULL filename with 708 debug logger enabled"
+        );
+
+        let mut file = unsafe { File::from_raw_fd(writer_ctx.fd) };
+        let mut output = String::new();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.read_to_string(&mut output).unwrap();
+        assert_eq!(output, "1\r\n00:00:01,500 --> 00:00:02,500\r\nA\r\n\r\n");
     }
 }
