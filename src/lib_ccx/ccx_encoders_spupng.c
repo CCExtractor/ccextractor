@@ -367,9 +367,9 @@ end:
  * r g b all 255 means white
  */
 int mapclut_paletee(png_color *palette, png_byte *alpha, uint32_t *clut,
-		    uint8_t depth)
+		    int nb_colors)
 {
-	for (int i = 0; i < depth; i++)
+	for (int i = 0; i < nb_colors; i++)
 	{
 		palette[i].red = ((clut[i] >> 16) & 0xff);
 		palette[i].green = ((clut[i] >> 8) & 0xff);
@@ -378,7 +378,7 @@ int mapclut_paletee(png_color *palette, png_byte *alpha, uint32_t *clut,
 	}
 #if OCR_DEBUG
 	ccx_common_logging.log_ftn("Colors present in original Image\n");
-	for (int i = 0; i < depth; i++)
+	for (int i = 0; i < nb_colors; i++)
 	{
 		ccx_common_logging.log_ftn("%02d)r %03d g %03d b %03d a %03d\n",
 					   i, palette[i].red, palette[i].green, palette[i].blue, alpha[i]);
