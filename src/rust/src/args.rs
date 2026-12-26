@@ -906,7 +906,7 @@ pub struct Args {
     /// affect these settings (--out, --ucla, --xds, --txt,
     /// --ttxt ...)
     #[arg(long, verbatim_doc_comment, value_name="format", help_heading=TRANSCRIPT_OPTIONS)]
-    pub customtxt: Option<u32>,
+    pub customtxt: Option<String>,
     /// Report progress and interesting events to stderr
     /// in a easy to parse format. This is intended to be
     /// used by other programs. See docs directory for.
