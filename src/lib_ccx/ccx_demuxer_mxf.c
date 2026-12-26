@@ -77,6 +77,13 @@ void update_tid_lut(struct MXFContext *ctx, uint32_t track_id, uint8_t *track_nu
 	int i;
 	debug("update_tid_lut: track_id=%u (0x%x), track_number=%02X%02X%02X%02X, cap_track_id=%u\n",
 	      track_id, track_id, track_number[0], track_number[1], track_number[2], track_number[3], ctx->cap_track_id);
+	// The number of a track that has essence in this file starts with its item
+	// type, which is never 0. Material Package tracks can use the same ids, but
+	// their number is 0 or a plain counter. Some files store them last, and
+	// they must not replace what the Source Package said about the essence.
+	if (track_number[0] == 0)
+		return;
+
 	// Update essence element key if we have track Id of caption
 	if (ctx->cap_track_id == track_id)
 	{
@@ -92,7 +99,7 @@ void update_tid_lut(struct MXFContext *ctx, uint32_t track_id, uint8_t *track_nu
 		    memcmp(ctx->tracks[i].track_number, track_number, 4))
 		{
 			memcpy(ctx->tracks[i].track_number, track_number, 4);
-			ctx->edit_rate = edit_rate;
+			ctx->tracks[i].edit_rate = edit_rate;
 			return;
 		}
 	}
@@ -107,7 +114,7 @@ void update_tid_lut(struct MXFContext *ctx, uint32_t track_id, uint8_t *track_nu
 	}
 	ctx->tracks[ctx->nb_tracks].track_id = track_id;
 	memcpy(ctx->tracks[ctx->nb_tracks].track_number, track_number, 4);
-	ctx->edit_rate = edit_rate;
+	ctx->tracks[ctx->nb_tracks].edit_rate = edit_rate;
 	// Increase number of track only if new track is discovered
 	ctx->nb_tracks++;
 }
@@ -121,6 +128,7 @@ void update_cap_essence_key(struct MXFContext *ctx, uint32_t track_id)
 		{
 			memcpy(ctx->cap_essence_key, mxf_essence_element_key, 12);
 			memcpy(ctx->cap_essence_key + 12, ctx->tracks[i].track_number, 4);
+			ctx->edit_rate = ctx->tracks[i].edit_rate;
 			debug("Key %02X%02X%02X%02X%02X%02X%02X%02X.%02X%02X%02X%02X%02X%02X%02X%02X essence_key\n",
 			      ctx->cap_essence_key[0], ctx->cap_essence_key[1], ctx->cap_essence_key[2], ctx->cap_essence_key[3],
 			      ctx->cap_essence_key[4], ctx->cap_essence_key[5], ctx->cap_essence_key[5], ctx->cap_essence_key[7],
@@ -207,7 +215,7 @@ static int mxf_read_timeline_track_metadata(struct ccx_demuxer *demux, uint64_t 
 	/* Acc B.7 Property shall always be present and non-zero. */
 	uint32_t track_id = 0;
 	uint8_t track_number[4] = {0};
-	struct ccx_rational edit_rate;
+	struct ccx_rational edit_rate = {0, 0};
 
 	while (len < size)
 	{
