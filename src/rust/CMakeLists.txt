@@ -15,6 +15,8 @@ endif()
 
 if(WITH_OCR AND WITH_HARDSUBX)
     set(FEATURES "hardsubx_ocr")
+elseif(WITH_OCR AND PKG_CONFIG_FOUND)
+    set(FEATURES "enable_ocr")
 else()
     set(FEATURES "")
 endif()

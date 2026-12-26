@@ -6,6 +6,7 @@ use std::os::raw::{c_int, c_uchar};
 
 pub mod common;
 pub mod g608;
+pub mod sami;
 pub mod simplexml;
 /// # Safety
 /// This function is unsafe because it deferences to raw pointers and performs operations on pointer slices.

@@ -2,6 +2,7 @@
 
 RUST_LIB="rust/release/libccx_rust.a"
 RUST_PROFILE="--release"
+RUST_FEATURES="--features enable_ocr"
 USE_SYSTEM_LIBS=false
 while [[ $# -gt 0 ]]; do
   case $1 in

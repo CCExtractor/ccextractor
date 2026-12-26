@@ -73,6 +73,9 @@ fi
 # Add OCR support if requested
 if [[ "$ENABLE_OCR" == "true" ]]; then
     BLD_FLAGS="$BLD_FLAGS -DENABLE_OCR"
+    if [[ -z "$RUST_FEATURES" ]]; then
+        RUST_FEATURES="--features enable_ocr"
+    fi
 fi
 
 # Add hardsubx support if requested
