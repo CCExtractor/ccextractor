@@ -55,7 +55,9 @@ int temporarily_open_output(struct ccx_s_write *wb)
 		wb->fh = open(wb->filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
 		// Only wait when the open failed, and not after the last try
 		if (wb->fh == -1 && ++t < 5)
+		{
 			sleep(1);
+		}
 	}
 	if (wb->fh == -1)
 	{
