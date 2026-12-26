@@ -799,7 +799,31 @@ void print_file_report(struct lib_ccx_ctx *ctx)
 	}
 
 cleanup:
-	freep(&ctx->freport.data_from_608);
-	memset(&ctx->freport, 0, sizeof(struct file_report));
+	// The 608 and 708 decoders keep pointers to these two reports and write to them while
+	// the next file is read, so only clear them here. dinit_libraries() frees them.
+	{
+		struct ccx_decoder_608_report *data_from_608 = ctx->freport.data_from_608;
+		struct ccx_decoder_dtvcc_report *data_from_708 = ctx->freport.data_from_708;
+		memset(&ctx->freport, 0, sizeof(struct file_report));
+		if (data_from_608)
+		{
+			memset(data_from_608, 0, sizeof(*data_from_608));
+		}
+		if (data_from_708)
+		{
+			memset(data_from_708, 0, sizeof(*data_from_708));
+		}
+		ctx->freport.data_from_608 = data_from_608;
+		ctx->freport.data_from_708 = data_from_708;
+
+		// The EIA-608 / CEA-708 lines come from the decoders' cc_stats,
+		// which outlive the file: clear them too, or the next file's
+		// report repeats this file's Yes.
+		struct lib_cc_decode *report_dec_ctx;
+		list_for_each_entry(report_dec_ctx, &ctx->dec_ctx_head, list, struct lib_cc_decode)
+		{
+			memset(report_dec_ctx->cc_stats, 0, sizeof(report_dec_ctx->cc_stats));
+		}
+	}
 #undef Y_N
 }

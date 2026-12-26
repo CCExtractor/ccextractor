@@ -7,6 +7,7 @@
 #include "lib_ccx.h"
 #include "utility.h"
 #include "ccx_encoders_common.h"
+#include "ccx_encoders_helpers.h"
 #include "ccx_encoders_mcc.h"
 #include "ccx_common_option.h"
 #include "ccx_mp4.h"
@@ -79,7 +80,7 @@ static int process_avc_sample(struct lib_ccx_ctx *ctx, u32 timescale, GF_AVCConf
 		}
 		const u32 previous_index = i;
 		i += c->nal_unit_size;
-		if (i + nal_length <= previous_index || i + nal_length > s->dataLength)
+		if ((uint64_t)i + nal_length <= previous_index || (uint64_t)i + nal_length > s->dataLength)
 		{
 			mprint("Corrupted sample detected in process_avc_sample. dataLength %u "
 			       "is less than index %u + nal_unit_size %u + nal_length %u. Ignoring.\n",
@@ -151,7 +152,7 @@ static int process_hevc_sample(struct lib_ccx_ctx *ctx, u32 timescale, GF_HEVCCo
 		}
 		const u32 previous_index = i;
 		i += c->nal_unit_size;
-		if (i + nal_length <= previous_index || i + nal_length > s->dataLength)
+		if ((uint64_t)i + nal_length <= previous_index || (uint64_t)i + nal_length > s->dataLength)
 		{
 			mprint("Corrupted sample detected in process_hevc_sample. dataLength %u "
 			       "is less than index %u + nal_unit_size %u + nal_length %u. Ignoring.\n",
@@ -766,6 +767,14 @@ static int process_clcp(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 			{
 				// Process each pair independently so we can adjust timing
 				ret = process608((unsigned char *)tdata, len > 2 ? 2 : len, dec_ctx, dec_sub);
+				// process608 returns -1 when no 608 decoder context applies, which is
+				// the case for a 708-only run (--service sets extract to 0). Without
+				// this guard len grows and tdata walks backwards out of the buffer,
+				// and the loop never ends. Same guard mp4_rust_bridge.c already uses.
+				if (ret <= 0)
+				{
+					break;
+				}
 				len -= ret;
 				tdata += ret;
 				cb_field1++;
@@ -840,6 +849,17 @@ static int process_tx3g(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 	dec_sub->datatype = CC_DATATYPE_GENERIC;
 	memcpy(dec_sub->data, data, atom_length);
 	*((char *)dec_sub->data + atom_length) = '\0';
+
+	if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT)
+	{
+		char *escaped = escape_plain_text((char *)dec_sub->data);
+		if (!escaped)
+		{
+			fatal(EXIT_NOT_ENOUGH_MEMORY, "In process_tx3g: Out of memory.\n");
+		}
+		free(dec_sub->data);
+		dec_sub->data = escaped;
+	}
 
 	*mp4_ret = 1;
 	has_previous_sub = 1;

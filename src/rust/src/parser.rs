@@ -63,6 +63,16 @@ fn parse_service_number(service: &str) -> Option<usize> {
         .filter(|svc| (1..=DTVCC_MAX_SERVICES).contains(svc))
 }
 
+/// The charset of a --service value that starts with "all": "" for "all",
+/// "X" for "all[X]". None if the value has any other form.
+fn all_services_charset(services: &str) -> Option<&str> {
+    let rest = services.strip_prefix("all")?;
+    if rest.is_empty() {
+        return Some("");
+    }
+    rest.strip_prefix('[')?.strip_suffix(']')
+}
+
 fn atoi_hex<T>(s: &str) -> Result<T, &str>
 where
     T: Integer + std::str::FromStr,
@@ -289,7 +299,12 @@ impl OptionsExt for Options {
 
     fn parse_708_services(&mut self, s: &str) {
         if s.starts_with("all") {
-            let charset = if s.len() > 3 { &s[4..s.len() - 1] } else { "" };
+            let Some(charset) = all_services_charset(s) else {
+                fatal!(
+                    cause = ExitCause::MalformedParameter;
+                  "[CEA-708] Malformed parameter: Invalid service list ({}), use all or all[charset].\n", s
+                );
+            };
             self.settings_dtvcc.enabled = true;
             self.enc_cfg.dtvcc_extract = true;
 
@@ -412,9 +427,12 @@ impl OptionsExt for Options {
 
         // Here: Significant digits go from filename[m] to filename[n]
         let num = &filename[(m as usize)..=(n as usize)];
-        let mut i = num.parse::<i32>().unwrap();
+        // Timestamp-style names (YYYYMMDDHHMMSS) exceed i32::MAX. A failed
+        // parse must not panic — fall back to the literal filename (#2402).
+        let Ok(mut i) = num.parse::<u64>() else {
+            return self.append_file_to_queue(filename, inputfile_capacity);
+        };
 
-        let mut temp;
         let mut filename = filename.to_string();
 
         loop {
@@ -422,7 +440,10 @@ impl OptionsExt for Options {
                 if self.append_file_to_queue(filename.as_str(), inputfile_capacity) != 0 {
                     return -1;
                 }
-                temp = format!("{}", i + 1);
+                let Some(next) = i.checked_add(1) else {
+                    break;
+                };
+                let temp = format!("{next}");
                 let temp_len = temp.len();
                 let num_len = num.len();
                 if temp_len > num_len {
@@ -436,10 +457,10 @@ impl OptionsExt for Options {
                     (m as usize)..(m as usize + num_len - temp_len),
                     &"0".repeat(num_len - temp_len),
                 );
+                i = next;
             } else {
                 break;
             }
-            i += 1;
         }
 
         0
@@ -927,9 +948,13 @@ impl OptionsExt for Options {
         }
 
         if let Some(ref stream) = args.stream {
-            self.live_stream = Some(Timestamp::from_millis(
-                1000 * get_atoi_hex::<i64>(stream.as_str()),
-            ));
+            let seconds = get_atoi_hex::<i64>(stream.as_str());
+            // A negative value means no timeout
+            self.live_stream = if seconds < 0 {
+                None
+            } else {
+                Some(Timestamp::from_millis(1000 * seconds))
+            };
         }
 
         if let Some(ref defaultcolor) = args.defaultcolor {
@@ -1483,7 +1508,10 @@ impl OptionsExt for Options {
             );
         }
 
-        if !self.is_inputfile_empty() && self.live_stream.unwrap_or_default().millis() != 0 {
+        // A live stream is followed while it grows, which only works for a single file
+        let is_live_stream = self.live_stream.is_none_or(|t| t.millis() != 0);
+        let num_input_files = self.inputfile.as_ref().map_or(0, Vec::len);
+        if num_input_files > 1 && is_live_stream {
             fatal!(
                 cause = ExitCause::TooManyInputFiles;
                "Live stream mode only supports one input file"
@@ -2245,6 +2273,19 @@ pub mod tests {
     }
 
     #[test]
+    fn test_stream_with_one_input_file() {
+        // parse_args() adds one input file, which live stream mode allows
+        let (options, _) = parse_args(&["--stream", "5"]);
+        assert_eq!(options.live_stream, Some(Timestamp::from_millis(5000)));
+    }
+
+    #[test]
+    fn test_stream_without_timeout() {
+        let (options, _) = parse_args(&["--stream=-1"]);
+        assert_eq!(options.live_stream, None);
+    }
+
+    #[test]
     fn test_no_autotimeref_disables_auto_time_reference() {
         let (options, _) = parse_args(&["--no-autotimeref"]);
         assert!(options.noautotimeref);
@@ -2486,6 +2527,19 @@ pub mod tests {
         assert_eq!(parse_service_number("0"), None);
         assert_eq!(parse_service_number("64"), None);
         assert_eq!(parse_service_number("99999999999999999999999"), None);
+    }
+
+    #[test]
+    fn test_all_services_charset() {
+        assert_eq!(all_services_charset("all"), Some(""));
+        assert_eq!(all_services_charset("all[EUC-KR]"), Some("EUC-KR"));
+        assert_eq!(all_services_charset("all[]"), Some(""));
+        // These used to panic slicing the value, or silently cut the charset.
+        assert_eq!(all_services_charset("all1"), None);
+        assert_eq!(all_services_charset("all["), None);
+        assert_eq!(all_services_charset("allé"), None);
+        assert_eq!(all_services_charset("all[EUC-KR"), None);
+        assert_eq!(all_services_charset("allEUC-KR]"), None);
     }
 
     #[test]
@@ -3357,5 +3411,43 @@ pub mod tests {
         let (options, _) = parse_args(&["--xmltv", "1", "--out", "null"]);
         assert_eq!(options.xmltv, 1);
         assert_eq!(options.write_format, OutputFormat::Null);
+    }
+
+    #[test]
+    fn test_file_sequence_expansion_large_number_does_not_panic() {
+        // 14-digit timestamps exceed i32::MAX; parse must not unwrap-panic (#2402).
+        let _ = parse_args(&["capture_20261019120000.ts+"]);
+        let _ = parse_args(&["capture_99999999999999999999999999999.ts+"]);
+        let _ = parse_args(&["capture+.ts"]);
+    }
+
+    #[test]
+    fn test_file_sequence_expansion_with_existing_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file1 = dir.path().join("seq_10000000000.ts");
+        let file2 = dir.path().join("seq_10000000001.ts");
+        std::fs::File::create(&file1).expect("create file1");
+        std::fs::File::create(&file2).expect("create file2");
+
+        let input_arg = format!("{}+", file1.to_str().unwrap());
+        let args = Args::try_parse_from(["./ccextractor", &input_arg]).expect("parse args");
+        let mut options = Options::default();
+        let mut tlt_config = TeletextConfig::default();
+        let mut capitalization_list: Vec<String> = vec![];
+        let mut profane: Vec<String> = vec![];
+        options.parse_parameters(
+            &args,
+            &mut tlt_config,
+            &mut capitalization_list,
+            &mut profane,
+        );
+
+        assert_eq!(
+            options.inputfile,
+            Some(vec![
+                file1.to_str().unwrap().to_string(),
+                file2.to_str().unwrap().to_string(),
+            ])
+        );
     }
 }

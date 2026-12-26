@@ -381,9 +381,7 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 						else // Seek
 						{
 							LLONG op, np;
-							op = LSEEK(ctx->infd, 0, SEEK_CUR); // Get current pos
-							if (op + bytes < 0)		    // Would mean moving beyond start of file: Not supported
-								return 0;
+							op = LSEEK(ctx->infd, 0, SEEK_CUR);	// Get current pos
 							np = LSEEK(ctx->infd, bytes, SEEK_CUR); // Pos after moving
 							i = (int)(np - op);
 						}
@@ -441,7 +439,17 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 					int input_fits_in_one_read = parent_inputsize >= 0 &&
 								     (uint64_t)parent_inputsize <= (uint64_t)origin_buffer_size;
 					if (ccx_options.live_stream || input_fits_in_one_read || !(ccx_options.binary_concat && switch_to_next_file(ctx->parent, copied)))
+					{
 						eof = 1;
+					}
+					else
+					{
+						// The next file is open. open() reset the buffer for it,
+						// and stream detection left the file's first bytes there
+						// (up to 16 MB with --bufferinput). Read on from the
+						// buffer as it is; resetting it below would drop them.
+						continue;
+					}
 				}
 				ctx->filebuffer_pos = keep;
 				ctx->bytesinbuffer = (int)i + keep;
@@ -476,7 +484,18 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 				if (i == -1)
 					fatal(EXIT_READ_ERROR, "Error reading input file!\n");
 				else if (i == 0)
+				{
+					// switch_to_next_file() opened the next file, and stream
+					// detection there returned its first bytes (up to 1 MB) to
+					// the file buffer. Read those first: the descriptor is past
+					// them, and for a file that detection read to the end it
+					// is at EOF, which ended the input with them unread.
+					if (buffered_bytes_left(ctx) > 0)
+					{
+						return copied + buffered_read_opt(ctx, buffer, bytes);
+					}
 					sleepandchecktimeout(seconds);
+				}
 				else
 				{
 					copied += i;
@@ -492,8 +511,6 @@ size_t buffered_read_opt(struct ccx_demuxer *ctx, unsigned char *buffer, size_t 
 			if (terminate_asap)
 				break;
 			op = LSEEK(ctx->infd, 0, SEEK_CUR); // Get current pos
-			if (op + bytes < 0)		    // Would mean moving beyond start of file: Not supported
-				return 0;
 
 			np = LSEEK(ctx->infd, bytes, SEEK_CUR); // Pos after moving
 			if (op == -1 && np == -1)		// Possibly a pipe that doesn't like "skipping"

@@ -18,6 +18,7 @@ use super::timing::{get_scc_time_str, get_time_str};
 use super::{CCX_DTVCC_SCREENGRID_COLUMNS, CCX_DTVCC_SCREENGRID_ROWS};
 use crate::{
     bindings::*,
+    current_fps,
     utils::{is_false, is_true},
 };
 use encoding_rs::Encoding;
@@ -322,8 +323,8 @@ impl dtvcc_tv_screen {
             return Ok(());
         }
 
-        let time_show = get_time_str(self.time_ms_show);
-        let time_hide = get_time_str(self.time_ms_hide);
+        let time_show = get_time_str(self.time_ms_show + writer.subs_delay);
+        let time_hide = get_time_str(self.time_ms_hide + writer.subs_delay);
 
         let counter = *writer.cea_708_counter;
         let line = format!(
@@ -351,8 +352,8 @@ impl dtvcc_tv_screen {
             return Ok(());
         }
 
-        let time_show = get_time_str(self.time_ms_show);
-        let time_hide = get_time_str(self.time_ms_hide);
+        let time_show = get_time_str(self.time_ms_show + writer.subs_delay);
+        let time_hide = get_time_str(self.time_ms_hide + writer.subs_delay);
 
         let mut wrote_something = false;
         for row_index in 0..CCX_DTVCC_SCREENGRID_ROWS as usize {
@@ -508,19 +509,26 @@ impl dtvcc_tv_screen {
             writer.write_to_file(b"Scenarist_SCC V1.0\n\n")?;
         }
 
+        // Shift by --delay, like the other formats
+        let time_ms_show = self.time_ms_show + writer.subs_delay;
+        let time_ms_hide = self.time_ms_hide + writer.subs_delay;
+
         if writer.old_cc_time_end == 0 {
-            writer.old_cc_time_end = self.time_ms_show as i32;
+            writer.old_cc_time_end = time_ms_show as i32;
         }
 
         let mut buf = String::new();
-        let mut time_show = ccx_boundary_time::get_time(self.time_ms_show);
-        let time_end = ccx_boundary_time::get_time(self.time_ms_hide);
+        let mut time_show = ccx_boundary_time::get_time(time_ms_show);
+        let time_end = ccx_boundary_time::get_time(time_ms_hide);
+        // One frame duration in milliseconds (truncated like the C path)
+        let one_frame_ms =
+            unsafe { (1000.0 / lib_ccxr::time::units::scc_frame_rate(current_fps)) as i64 };
 
         // Caption overlapping situation
         match writer.old_cc_time_end.cmp(&(time_show.time_in_ms as i32)) {
             Ordering::Greater => {
                 // Correct the frame delay
-                time_show.time_in_ms -= 1000 / 29.97 as i64;
+                time_show.time_in_ms -= one_frame_ms;
                 buf.push_str(&(get_scc_time_str(time_show) + "\t942c 942c ").to_owned());
                 // Clear the buffer and start pop on caption
                 buf.push_str("94ae 94ae 9420 9420");
@@ -530,12 +538,12 @@ impl dtvcc_tv_screen {
                 let time_to_display = ccx_boundary_time::get_time(writer.old_cc_time_end as i64);
                 buf.push_str(&(get_scc_time_str(time_to_display) + "\t942c 942c \n\n").to_owned());
                 // Correct the frame delay
-                time_show.time_in_ms -= 1000 / 29.97 as i64;
+                time_show.time_in_ms -= one_frame_ms;
                 // Clear the buffer and start pop on caption in new time
                 buf.push_str(&(get_scc_time_str(time_show) + "\t94ae 94ae 9420 9420").to_owned());
             }
             Ordering::Equal => {
-                time_show.time_in_ms -= 1000 / 29.97 as i64;
+                time_show.time_in_ms -= one_frame_ms;
                 buf.push_str(
                     &(get_scc_time_str(time_show) + "\t942c 942c 94ae 94ae 9420 9420").to_owned(),
                 );
@@ -802,6 +810,135 @@ mod test {
         screen.chars[0][0] = dtvcc_symbol::new(0x51);
         assert!(!screen.is_row_empty(0));
         assert!(screen.is_row_empty(1));
+    }
+
+    /// Writes one caption ("A", shown 1.5 s to 2.5 s) with the given
+    /// `--delay` and returns what ended up in the output file.
+    #[cfg(unix)]
+    fn write_screen_with_delay(format: ccx_output_format, subs_delay: LLONG) -> String {
+        use std::fs::File;
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::io::{FromRawFd, IntoRawFd};
+        use tempfile::tempfile;
+
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+        screen.time_ms_show = 1500;
+        screen.time_ms_hide = 2500;
+        screen.cc_count = 1;
+
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        writer_ctx.fd = tempfile()
+            .expect("Failed to create temp file")
+            .into_raw_fd();
+        writer_ctx.cd = (-1_isize) as iconv_t;
+        let mut transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+        transcript_settings.showStartTime = 1;
+        transcript_settings.showEndTime = 1;
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            subs_delay,
+            format,
+            &mut writer_ctx,
+            1, // no font tags, the pen colors here are zeroed
+            &transcript_settings,
+            0,
+            b"\r\n",
+            ccx_encoding_type_CCX_ENC_UTF_8,
+        );
+        screen.write(&mut writer);
+
+        let mut file = unsafe { File::from_raw_fd(writer_ctx.fd) };
+        let mut output = String::new();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.read_to_string(&mut output).unwrap();
+        output
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_srt_applies_subs_delay() {
+        let output = write_screen_with_delay(ccx_output_format::CCX_OF_SRT, 0);
+        assert_eq!(output, "1\r\n00:00:01,500 --> 00:00:02,500\r\nA\r\n\r\n");
+
+        let output = write_screen_with_delay(ccx_output_format::CCX_OF_SRT, 5000);
+        assert_eq!(output, "1\r\n00:00:06,500 --> 00:00:07,500\r\nA\r\n\r\n");
+
+        let output = write_screen_with_delay(ccx_output_format::CCX_OF_SRT, -500);
+        assert_eq!(output, "1\r\n00:00:01,000 --> 00:00:02,000\r\nA\r\n\r\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_transcript_applies_subs_delay() {
+        let output = write_screen_with_delay(ccx_output_format::CCX_OF_TRANSCRIPT, 0);
+        assert_eq!(output, "00:00:01,500|00:00:02,500|A\r\n");
+
+        let output = write_screen_with_delay(ccx_output_format::CCX_OF_TRANSCRIPT, 5000);
+        assert_eq!(output, "00:00:06,500|00:00:07,500|A\r\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_scc_applies_subs_delay() {
+        // current_fps is mocked to 30.0 in tests: 1500 ms minus one frame
+        // (33 ms) is 1467 ms => 00:00:01:14
+        let output = write_screen_with_delay(ccx_output_format::CCX_OF_SCC, 0);
+        assert!(output.starts_with("00:00:01:14\t"), "{}", output);
+
+        let output = write_screen_with_delay(ccx_output_format::CCX_OF_SCC, 5000);
+        assert!(output.starts_with("00:00:06:14\t"), "{}", output);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_scc_timecode_uses_current_fps() {
+        // In test builds current_fps is mocked to 30.0 (see crate::lib.rs).
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::io::AsRawFd;
+        use tempfile::tempfile;
+
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.time_ms_show = 500;
+        screen.time_ms_hide = 2000;
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+        let mut temp_file = tempfile().expect("Failed to create temp file");
+        writer_ctx.fd = temp_file.as_raw_fd();
+        writer_ctx.filename = std::ptr::null_mut();
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            0,
+            ccx_output_format::CCX_OF_SCC,
+            &mut writer_ctx,
+            0,
+            &transcript_settings,
+            0,
+            b"\r\n",
+            ccx_encoding_type_CCX_ENC_UTF_8,
+        );
+
+        screen
+            .write_scc(&mut writer)
+            .expect("write_scc should succeed");
+
+        temp_file.seek(SeekFrom::Start(0)).unwrap();
+        let mut output = String::new();
+        temp_file.read_to_string(&mut output).unwrap();
+
+        // 500 ms minus one frame (33 ms at 30 fps) leaves 467 ms => frame 14.
+        // The old hardcoded 29.97 math would produce frame 13 for both steps.
+        assert!(
+            output.starts_with("00:00:00:14"),
+            "unexpected SCC timecode: {:?}",
+            output
+        );
     }
 
     #[test]
