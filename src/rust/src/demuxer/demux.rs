@@ -11,12 +11,13 @@ use std::io::{Seek, SeekFrom};
 
 use crate::demuxer::common_types::*;
 use crate::file_functions::file::init_file_buffer;
+use crate::utils::option_to_cstring;
 #[cfg(windows)]
 use crate::{bindings::_open_osfhandle, file_functions::file::open_windows};
 use cfg_if::cfg_if;
 #[cfg(unix)]
 use std::os::fd::{FromRawFd, IntoRawFd};
-use std::os::raw::{c_char, c_uint};
+use std::os::raw::c_uint;
 #[cfg(windows)]
 use std::os::windows::io::IntoRawHandle;
 use std::path::Path;
@@ -192,15 +193,12 @@ impl CcxDemuxer<'_> {
                 if let Some(result) = handle_existing_infd() {
                     return result;
                 }
+                let udpsrc = option_to_cstring(&ccx_options.udpsrc);
+                let udpaddr = option_to_cstring(&ccx_options.udpaddr);
+
                 self.infd = start_upd_srv(
-                    ccx_options
-                        .udpsrc
-                        .as_deref()
-                        .map_or(null(), |s| s.as_ptr() as *const c_char),
-                    ccx_options
-                        .udpaddr
-                        .as_deref()
-                        .map_or(null(), |s| s.as_ptr() as *const c_char),
+                    udpsrc.as_deref().map_or(null(), |cs| cs.as_ptr()),
+                    udpaddr.as_deref().map_or(null(), |cs| cs.as_ptr()),
                     ccx_options.udpport as c_uint,
                 );
                 if self.infd < 0 {
@@ -215,13 +213,11 @@ impl CcxDemuxer<'_> {
                 let port_cstring = ccx_options
                     .tcpport
                     .map(|port| CString::new(port.to_string()).unwrap());
+                let tcp_password = option_to_cstring(&ccx_options.tcp_password);
 
                 self.infd = start_tcp_srv(
                     port_cstring.as_deref().map_or(null(), |cs| cs.as_ptr()),
-                    ccx_options
-                        .tcp_password
-                        .as_deref()
-                        .map_or(null(), |s| s.as_ptr() as *const c_char),
+                    tcp_password.as_deref().map_or(null(), |cs| cs.as_ptr()),
                 );
             }
             _ => {
@@ -381,7 +377,7 @@ mod tests {
     use std::os::windows::io::AsRawHandle;
     #[cfg(windows)]
     use std::os::windows::io::RawHandle;
-    use std::sync::Once;
+    use std::sync::{Mutex, Once};
     use tempfile::NamedTempFile;
 
     #[no_mangle]
@@ -390,10 +386,20 @@ mod tests {
     pub static mut FILEBUFFERSIZE: i32 = 0;
 
     static INIT: Once = Once::new();
-    pub fn start_tcp_srv(_port: *const c_char, _pwd: *const c_char) -> c_int {
+    /// The strings that the last start_*_srv call got, read the way C reads them
+    static SRV_ARGS: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
+    fn save_srv_args(args: &[*const c_char]) {
+        *SRV_ARGS.lock().unwrap() = args
+            .iter()
+            .map(|p| unsafe { crate::utils::c_char_to_string(*p) })
+            .collect();
+    }
+    pub fn start_tcp_srv(port: *const c_char, pwd: *const c_char) -> c_int {
+        save_srv_args(&[port, pwd]);
         0
     }
-    pub fn start_upd_srv(_src: *const c_char, _addr: *const c_char, _port: c_uint) -> c_int {
+    pub fn start_upd_srv(src: *const c_char, addr: *const c_char, _port: c_uint) -> c_int {
+        save_srv_args(&[src, addr]);
         0
     }
 
@@ -645,6 +651,51 @@ mod tests {
             assert_eq!(demuxer.open(file_path, &mut Options::default()), 0);
             demuxer.close(&mut Options::default());
         }
+    }
+
+    #[test]
+    #[serial]
+    fn test_open_network_passes_c_strings() {
+        initialize_logger();
+        // Other bytes follow the text in memory
+        let text = |s: &str| {
+            let mut text = format!("{s}-more");
+            text.truncate(s.len());
+            Some(text)
+        };
+        let srv_args = |mut options: Options| {
+            let mut demuxer = CcxDemuxer::default();
+            demuxer.auto_stream = StreamMode::Transport;
+            demuxer.infd = -1;
+            assert_eq!(unsafe { demuxer.open("", &mut options) }, 0);
+            SRV_ARGS.lock().unwrap().clone()
+        };
+        let udp = |udpsrc, udpaddr| Options {
+            input_source: DataSource::Network,
+            udpsrc,
+            udpaddr,
+            ..Default::default()
+        };
+        let tcp = |tcp_password| Options {
+            input_source: DataSource::Tcp,
+            tcpport: Some(2048),
+            tcp_password,
+            ..Default::default()
+        };
+        let some = |s: &str| Some(s.to_owned());
+
+        assert_eq!(
+            srv_args(udp(text("10.0.0.1"), text("127.0.0.1"))),
+            [some("10.0.0.1"), some("127.0.0.1")]
+        );
+        assert_eq!(srv_args(udp(None, None)), [None, None]);
+        for password in ["secret", "p\u{e4}ss w\u{f6}rd"] {
+            assert_eq!(
+                srv_args(tcp(text(password))),
+                [some("2048"), some(password)]
+            );
+        }
+        assert_eq!(srv_args(tcp(None)), [some("2048"), None]);
     }
 
     #[test]

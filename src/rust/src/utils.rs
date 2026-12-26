@@ -34,6 +34,12 @@ pub fn string_to_c_char(a: &str) -> *mut ::std::os::raw::c_char {
     s.into_raw()
 }
 
+/// Make a NUL-terminated copy of an optional string, to be passed to C.
+/// The pointer of a Rust `String` can't be used for that, as it has no NUL at the end.
+pub fn option_to_cstring(s: &Option<String>) -> Option<ffi::CString> {
+    s.as_deref().map(|s| ffi::CString::new(s).unwrap())
+}
+
 /// Free a C string that was allocated by Rust's `string_to_c_char` function.
 /// # Safety
 /// The pointer must have been allocated by `string_to_c_char` (i.e., `CString::into_raw`)
