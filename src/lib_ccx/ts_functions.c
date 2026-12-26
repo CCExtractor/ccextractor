@@ -980,6 +980,7 @@ int64_t ts_readstream(struct ccx_demuxer *ctx, struct demuxer_data **data)
 		{
 			if (cinfo->codec_private_data)
 			{
+				void *saved_private_data = cinfo->codec_private_data;
 				switch (cinfo->codec)
 				{
 					case CCX_CODEC_TELETEXT:
@@ -994,6 +995,19 @@ int64_t ts_readstream(struct ccx_demuxer *ctx, struct demuxer_data **data)
 						break;
 				}
 				cinfo->codec_private_data = NULL;
+
+				// NULL out any decoder contexts that shared this private_data pointer
+				// to prevent use-after-free when the ignored stream is closed.
+				struct lib_ccx_ctx *lctx = (struct lib_ccx_ctx *)ctx->parent;
+				if (lctx)
+				{
+					struct lib_cc_decode *dec_ctx;
+					list_for_each_entry(dec_ctx, &lctx->dec_ctx_head, list, struct lib_cc_decode)
+					{
+						if (dec_ctx->private_data == saved_private_data)
+							dec_ctx->private_data = NULL;
+					}
+				}
 			}
 
 			if (cinfo->capbuflen > 0)
