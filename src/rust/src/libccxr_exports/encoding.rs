@@ -15,7 +15,8 @@ pub unsafe extern "C" fn ccxr_get_char_in_latin_1(buffer: *mut c_uchar, c: c_uch
     if buffer.is_null() {
         return;
     }
-    *buffer = line21_to_latin1(c);
+    // The C table writes the music note as a pilcrow, line21_to_latin1() uses '#' since #1849
+    *buffer = if c == 0x87 { 0xb6 } else { line21_to_latin1(c) };
 }
 
 /// Rust equivalent for `get_char_in_unicode` function in C.
@@ -103,6 +104,19 @@ mod tests {
             ccxr_get_char_in_latin_1(buf.as_mut_ptr(), 0x87); // music note
             assert_eq!(buf[0], 0xb6);
         }
+    }
+
+    #[test]
+    fn test_music_note_latin1_rust_vs_c_ffi() {
+        // Rust transcript conversion uses '#' since #1849, while C-facing wrapper
+        // preserves pilcrow (0xB6) for parity with C's get_char_in_latin_1().
+        assert_eq!(line21_to_latin1(0x87), b'#');
+
+        let mut buf = [0u8; 1];
+        unsafe {
+            ccxr_get_char_in_latin_1(buf.as_mut_ptr(), 0x87);
+        }
+        assert_eq!(buf[0], 0xb6);
     }
 
     #[test]
