@@ -1283,7 +1283,8 @@ int process_non_multiprogram_general_loop(struct lib_ccx_ctx *ctx,
 			set_fts((*dec_ctx)->timing);
 		}
 
-		if ((*data_node)->bufferdatatype == CCX_ISDB_SUBTITLE)
+		/* Skip timestamp update if ISDB context is missing or belongs to another codec */
+		if ((*data_node)->bufferdatatype == CCX_ISDB_SUBTITLE && (*dec_ctx)->private_data && (*dec_ctx)->codec == CCX_CODEC_ISDB_CC)
 		{
 			uint64_t tstamp;
 			if (ctx->demux_ctx->global_timestamp_inited)
