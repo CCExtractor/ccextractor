@@ -86,7 +86,12 @@ fn parse_to_c_with_usercolor(
     args: &[&str],
 ) -> (i32, ccx_s_options, ccx_s_teletext_config, [u8; 8]) {
     let state = parse_to_c_state(args);
-    (state.code, state.options, state.teletext, state.usercolor_rgb)
+    (
+        state.code,
+        state.options,
+        state.teletext,
+        state.usercolor_rgb,
+    )
 }
 
 /// The C string `ptr` points to, or `None` if it is null.
