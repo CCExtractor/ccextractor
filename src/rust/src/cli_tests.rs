@@ -485,3 +485,42 @@ fn test_every_option_has_a_case() {
         not_options
     );
 }
+
+#[test]
+fn test_default_hardsubx_min_sub_duration_reaches_c() {
+    let (code, options, _) = parse_to_c(&["input.ts"]);
+    assert_eq!(code, 0);
+    assert_eq!(options.hardsubx_min_sub_duration, 0.5);
+}
+
+#[cfg(feature = "hardsubx_ocr")]
+#[test]
+fn test_hardsubx_min_sub_duration_and_subcolor_reach_c() {
+    let (code, options, _) = parse_to_c(&[
+        "input.mp4",
+        "--hardsubx",
+        "--min-sub-duration",
+        "1.5",
+        "--subcolor",
+        "270",
+    ]);
+    assert_eq!(code, 0);
+    assert_eq!(options.hardsubx, 1);
+    assert_eq!(options.hardsubx_min_sub_duration, 1.5);
+    assert_eq!(options.hardsubx_subcolor, 7);
+    assert_eq!(options.hardsubx_hue, 270.0);
+
+    let (code, options, _) = parse_to_c(&[
+        "input.mp4",
+        "-hardsubx",
+        "-min_sub_duration",
+        "0.25",
+        "-sub_color",
+        "yellow",
+    ]);
+    assert_eq!(code, 0);
+    assert_eq!(options.hardsubx, 1);
+    assert_eq!(options.hardsubx_min_sub_duration, 0.25);
+    assert_eq!(options.hardsubx_subcolor, 1);
+    assert_eq!(options.hardsubx_hue, 60.0);
+}

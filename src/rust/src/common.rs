@@ -196,7 +196,8 @@ pub unsafe fn copy_from_rust(ccx_s_options: *mut ccx_s_options, options: Options
     (*ccx_s_options).analyze_video_stream = options.analyze_video_stream as _;
     (*ccx_s_options).hardsubx_ocr_mode = options.hardsubx_ocr_mode.to_ctype();
     (*ccx_s_options).hardsubx_subcolor = options.hardsubx_hue.to_ctype();
-    (*ccx_s_options).hardsubx_min_sub_duration = options.hardsubx_min_sub_duration.seconds() as _;
+    (*ccx_s_options).hardsubx_min_sub_duration =
+        (options.hardsubx_min_sub_duration.millis() as f64 / 1000.0) as f32;
     (*ccx_s_options).hardsubx_detect_italics = options.hardsubx_detect_italics as _;
     (*ccx_s_options).hardsubx_conf_thresh = options.hardsubx_conf_thresh as _;
     (*ccx_s_options).hardsubx_hue = options.hardsubx_hue.get_hue() as _;
@@ -448,12 +449,19 @@ pub unsafe fn copy_to_rust(ccx_s_options: *const ccx_s_options) -> Options {
     options.analyze_video_stream = (*ccx_s_options).analyze_video_stream != 0;
     options.hardsubx_ocr_mode =
         OcrMode::from_ctype((*ccx_s_options).hardsubx_ocr_mode).unwrap_or(OcrMode::Frame);
-    options.hardsubx_min_sub_duration =
-        Timestamp::from_millis((*ccx_s_options).hardsubx_min_sub_duration as i64);
+    let min_sub_secs = (*ccx_s_options).hardsubx_min_sub_duration as f64;
+    options.hardsubx_min_sub_duration = Timestamp::from_millis(if min_sub_secs.is_finite() {
+        (min_sub_secs * 1000.0).round() as i64
+    } else {
+        0
+    });
     options.hardsubx_detect_italics = (*ccx_s_options).hardsubx_detect_italics != 0;
     options.hardsubx_conf_thresh = (*ccx_s_options).hardsubx_conf_thresh as f64;
-    options.hardsubx_hue = ColorHue::from_ctype((*ccx_s_options).hardsubx_hue as f64 as c_int)
-        .unwrap_or(ColorHue::White);
+    options.hardsubx_hue = if (*ccx_s_options).hardsubx_subcolor == 7 {
+        ColorHue::Custom((*ccx_s_options).hardsubx_hue as f64)
+    } else {
+        ColorHue::from_ctype((*ccx_s_options).hardsubx_subcolor).unwrap_or(ColorHue::White)
+    };
     options.hardsubx_lum_thresh = (*ccx_s_options).hardsubx_lum_thresh as f64;
 
     // Handle transcript_settings
@@ -1226,6 +1234,89 @@ mod tests {
 
             let back = copy_to_rust(&c_options);
             assert_eq!(back.live_stream.map(|t| t.seconds()), Some(2));
+        }
+    }
+
+    #[test]
+    fn test_hardsubx_min_sub_duration_round_trip() {
+        for ms in [0, 250, 500, 1150, 1500, 2000] {
+            let options = Options {
+                hardsubx_min_sub_duration: Timestamp::from_millis(ms),
+                ..Default::default()
+            };
+            unsafe {
+                let mut c_options: ccx_s_options = std::mem::zeroed();
+                copy_from_rust(&mut c_options, options);
+                let expected_secs = (ms as f64 / 1000.0) as f32;
+                assert_eq!(
+                    c_options.hardsubx_min_sub_duration, expected_secs,
+                    "copy_from_rust lost sub-second precision for {ms} ms"
+                );
+
+                let back = copy_to_rust(&c_options);
+                assert_eq!(
+                    back.hardsubx_min_sub_duration.millis(),
+                    ms,
+                    "copy_to_rust lost sub-second precision for {ms} ms"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_hardsubx_hue_round_trip() {
+        let cases = [
+            (ColorHue::White, 0, 0.0f32),
+            (ColorHue::Yellow, 1, 60.0f32),
+            (ColorHue::Green, 2, 120.0f32),
+            (ColorHue::Cyan, 3, 180.0f32),
+            (ColorHue::Blue, 4, 240.0f32),
+            (ColorHue::Magenta, 5, 300.0f32),
+            (ColorHue::Red, 6, 0.0f32),
+            (ColorHue::Custom(270.0), 7, 270.0f32),
+        ];
+
+        for (hue, expected_subcolor, expected_angle) in cases {
+            let options = Options {
+                hardsubx_hue: hue,
+                ..Default::default()
+            };
+            unsafe {
+                let mut c_options: ccx_s_options = std::mem::zeroed();
+                copy_from_rust(&mut c_options, options);
+                assert_eq!(c_options.hardsubx_subcolor, expected_subcolor);
+                assert_eq!(c_options.hardsubx_hue, expected_angle);
+
+                let back = copy_to_rust(&c_options);
+                assert_eq!(back.hardsubx_hue.to_ctype(), expected_subcolor);
+                assert!((back.hardsubx_hue.get_hue() - hue.get_hue()).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn test_hardsubx_copy_to_rust_edge_cases() {
+        unsafe {
+            let mut c_options: ccx_s_options = std::mem::zeroed();
+            c_options.hardsubx_min_sub_duration = f32::NAN;
+            c_options.hardsubx_subcolor = -1;
+            c_options.hardsubx_hue = 270.0;
+            c_options.hardsubx_conf_thresh = 65.5;
+            c_options.hardsubx_lum_thresh = 88.0;
+            c_options.hardsubx_detect_italics = 1;
+
+            let back = copy_to_rust(&c_options);
+            assert_eq!(back.hardsubx_min_sub_duration.millis(), 0);
+            assert_eq!(back.hardsubx_hue.to_ctype(), 0);
+            assert_eq!(back.hardsubx_conf_thresh, 65.5);
+            assert_eq!(back.hardsubx_lum_thresh, 88.0);
+            assert!(back.hardsubx_detect_italics);
+
+            c_options.hardsubx_subcolor = 7;
+            c_options.hardsubx_hue = 123.5;
+            let custom_back = copy_to_rust(&c_options);
+            assert_eq!(custom_back.hardsubx_hue.to_ctype(), 7);
+            assert!((custom_back.hardsubx_hue.get_hue() - 123.5).abs() < 1e-6);
         }
     }
 }
