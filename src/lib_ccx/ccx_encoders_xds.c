@@ -66,7 +66,7 @@ void xds_write_transcript_line_prefix(struct encoder_ctx *context, struct ccx_s_
 			}
 			else
 			{
-				fdprintf(wb->fh, "%lld%s%03d|", end_time / 1000, context->millis_separator, end_time % 1000);
+				fdprintf(wb->fh, "%lld%c%03d|", end_time / 1000, context->millis_separator, end_time % 1000);
 			}
 		}
 		else

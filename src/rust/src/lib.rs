@@ -74,6 +74,7 @@ cfg_if! {
         static mut usercolor_rgb: [c_int; 8] = [0; 8];
         static mut FILEBUFFERSIZE: c_int = 0;
         static mut MPEG_CLOCK_FREQ: c_int = 90000;
+        static mut utc_refvalue: u64 = u64::MAX;
 
         static mut frames_since_ref_time: c_int = 0;
         static mut total_frames_count: c_uint = 0;
@@ -148,6 +149,7 @@ extern "C" {
     static mut terminate_asap: c_int;
     static mut net_activity_gui: c_ulong;
     static mut MPEG_CLOCK_FREQ: c_int;
+    static mut utc_refvalue: u64;
     static mut tlt_config: ccx_s_teletext_config;
     static mut ccx_options: ccx_s_options;
     static mut frames_since_ref_time: c_int;

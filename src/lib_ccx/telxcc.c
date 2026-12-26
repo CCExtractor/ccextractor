@@ -1681,7 +1681,7 @@ void tlt_read_rcwt(void *codec, unsigned char *buf, struct cc_subtitle *sub)
 
 	memcpy(&(ctx->last_timestamp), &buf[1], sizeof(uint64_t));
 
-	if (utc_refvalue != UINT64_MAX)
+	if (utc_refvalue != UINT64_MAX && tlt_config.write_format == CCX_OF_TRANSCRIPT)
 	{
 		ctx->last_timestamp += utc_refvalue * 1000;
 	}
@@ -1750,7 +1750,7 @@ void set_tlt_delta(struct lib_cc_decode *dec_ctx, uint64_t pts)
 	uint32_t t = (uint32_t)(pts / 90);
 	if (ctx->states.pts_initialized == NO)
 	{
-		if (utc_refvalue == UINT64_MAX)
+		if (utc_refvalue == UINT64_MAX || tlt_config.write_format != CCX_OF_TRANSCRIPT)
 		{
 			ctx->delta = 0 - (uint64_t)t;
 		}
