@@ -260,9 +260,13 @@ void dinit_libraries(struct lib_ccx_ctx **ctx)
 		list_for_each_entry(enc_iter, &lctx->enc_ctx_head, list, struct encoder_ctx)
 		{
 			if (enc_iter->timing != dec_ctx->timing)
+			{
 				continue;
+			}
 			if (enc_iter->write_format == CCX_OF_WEBVTT && !enc_iter->wrote_webvtt_header)
+			{
 				write_webvtt_header(enc_iter);
+			}
 			enc_iter->timing = NULL;
 		}
 		list_del(&dec_ctx->list);
