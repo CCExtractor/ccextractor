@@ -66,34 +66,18 @@ static ULLONG read_block_timestamp(FILE *file, ULLONG cluster_timecode)
 }
 
 // Convert Matroska ticks (in units of Segment TimecodeScale nanoseconds) to
-// milliseconds without risking 64-bit multiplication overflow.
+// milliseconds, saturating to ULLONG_MAX if the nanosecond product would overflow.
 static ULLONG scale_matroska_timestamp(ULLONG ticks, ULLONG timecode_scale)
 {
 	if (timecode_scale == 0 || timecode_scale == MATROSKA_DEFAULT_TIMECODE_SCALE)
-		return ticks;
-	if (ticks <= ULLONG_MAX / timecode_scale)
-		return (ticks * timecode_scale) / MATROSKA_DEFAULT_TIMECODE_SCALE;
-
-	ULLONG tq = ticks / MATROSKA_DEFAULT_TIMECODE_SCALE;
-	ULLONG tr = ticks % MATROSKA_DEFAULT_TIMECODE_SCALE;
-	ULLONG sq = timecode_scale / MATROSKA_DEFAULT_TIMECODE_SCALE;
-	ULLONG sr = timecode_scale % MATROSKA_DEFAULT_TIMECODE_SCALE;
-
-	if (tq > 0 && sq > 0 && (tq > ULLONG_MAX / sq || tq * sq > ULLONG_MAX / MATROSKA_DEFAULT_TIMECODE_SCALE))
-		return ULLONG_MAX;
-
-	ULLONG res = tq * sq * MATROSKA_DEFAULT_TIMECODE_SCALE;
-	ULLONG terms[3];
-	terms[0] = (sr != 0 && tq > ULLONG_MAX / sr) ? ULLONG_MAX : tq * sr;
-	terms[1] = (sq != 0 && tr > ULLONG_MAX / sq) ? ULLONG_MAX : tr * sq;
-	terms[2] = (tr * sr) / MATROSKA_DEFAULT_TIMECODE_SCALE;
-	for (int i = 0; i < 3; i++)
 	{
-		if (res > ULLONG_MAX - terms[i])
-			return ULLONG_MAX;
-		res += terms[i];
+		return ticks;
 	}
-	return res;
+	if (ticks > ULLONG_MAX / timecode_scale)
+	{
+		return ULLONG_MAX;
+	}
+	return (ticks * timecode_scale) / MATROSKA_DEFAULT_TIMECODE_SCALE;
 }
 
 ULLONG read_vint_length(FILE *file)
@@ -278,9 +262,13 @@ void parse_segment_info(struct matroska_ctx *mkv_ctx)
 				ULLONG scale = read_vint_block_int(file);
 				mprint("Timecode scale: " LLU "\n", scale);
 				if (scale > 0)
+				{
 					mkv_ctx->timecode_scale = scale;
+				}
 				else
+				{
 					mprint(MATROSKA_WARNING "Invalid timecode scale 0, keeping " LLU "\n", mkv_ctx->timecode_scale);
+				}
 				MATROSKA_SWITCH_BREAK(code, code_len);
 			}
 			case MATROSKA_SEGMENT_INFO_DURATION:
@@ -620,17 +608,23 @@ void parse_segment_cluster_block_group(struct matroska_ctx *mkv_ctx, ULLONG clus
 		// When BlockDuration is not written, the value is assumed to be the difference
 		// between the timestamp of this Block and the timestamp of the next Block in "display" order
 		if (block_duration == ULONG_MAX)
+		{
 			sentence_list[i]->time_end = ULONG_MAX;
+		}
 		else if (sentence_list[i]->time_end == 0)
 		{
 			// If no time_end is set, set it according to block_duration.
 			// We need this check for correct DVB timecodes
 			if (block_duration > ULLONG_MAX - sentence_list[i]->start_ticks)
+			{
 				sentence_list[i]->time_end = ULLONG_MAX;
+			}
 			else
+			{
 				sentence_list[i]->time_end = scale_matroska_timestamp(
 				    sentence_list[i]->start_ticks + block_duration,
 				    mkv_ctx->timecode_scale);
+			}
 		}
 
 		if (ccx_options.gui_mode_reports)
