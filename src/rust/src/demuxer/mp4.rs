@@ -80,6 +80,7 @@ extern "C" {
     fn mprint(fmt: *const c_char, ...);
 
     fn encode_sub(enc_ctx: *mut encoder_ctx, sub: *mut cc_subtitle) -> c_int;
+    fn process_hdcc(enc_ctx: *mut encoder_ctx, dec_ctx: *mut lib_cc_decode, sub: *mut cc_subtitle);
 }
 
 #[cfg(feature = "enable_mp4_ffmpeg")]
@@ -515,6 +516,12 @@ pub unsafe fn processmp4_rust(ctx: *mut lib_ccx_ctx, path: &CStr, sub: *mut cc_s
     // that IDR — which can include half-typed trailing characters the
     // source encoder never intended to display.
     let enc_ctx = update_encoder_list(ctx);
+    if hevc_count > 0 {
+        let dec_ctx = update_decoder_list(ctx);
+        if (*dec_ctx).has_ccdata_buffered != 0 {
+            process_hdcc(enc_ctx, dec_ctx, sub);
+        }
+    }
     if (*sub).got_output != 0 {
         encode_sub(enc_ctx, sub);
         (*sub).got_output = 0;
