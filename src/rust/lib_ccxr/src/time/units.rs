@@ -325,9 +325,18 @@ impl Timestamp {
         match format {
             TimestampFormat::None => Ok(()),
             TimestampFormat::HHMMSS => {
-                let (h, m, s, _) = self.as_hms_millis()?;
-                write!(output, "{h:02}:{m:02}:{s:02}")?;
-                Ok(())
+                if let Ok((h, m, s, _)) = self.as_hms_millis() {
+                    write!(output, "{h:02}:{m:02}:{s:02}")?;
+                    Ok(())
+                } else {
+                    // The hours of a UNIX time (--unixts) do not fit HH:MM:SS, so write the date.
+                    let (sec, millis) = self.as_sec_millis()?;
+                    let d = datetime!(1970-01-01 0:00)
+                        + Duration::new(sec.try_into()?, (millis as i32) * 1_000_000);
+                    let format1 = format_description!("[year][month][day][hour][minute][second]");
+                    write!(output, "{}", d.format(&format1)?)?;
+                    Ok(())
+                }
             }
             TimestampFormat::Seconds { millis_separator } => {
                 let (sec, millis) = self.as_sec_millis()?;
@@ -350,7 +359,15 @@ impl Timestamp {
                 )?;
                 Ok(())
             }
-            TimestampFormat::HHMMSSFFF => self.write_srt_time(output),
+            // The hours of a UNIX time (--unixts) do not fit HH:MM:SS, so write the date.
+            TimestampFormat::HHMMSSFFF => self.write_srt_time(output).or_else(|_| {
+                self.write_formatted_time(
+                    output,
+                    TimestampFormat::Date {
+                        millis_separator: ',',
+                    },
+                )
+            }),
         }
     }
 
@@ -858,5 +875,40 @@ mod tests {
         assert_eq!((ts1 + ts2).millis(), 8000);
         assert_eq!((ts1 - ts2).millis(), 2000);
         assert_eq!((-ts1).millis(), -5000);
+    }
+
+    #[test]
+    fn test_write_formatted_time_unixts_fallback() {
+        let unix_ts = Timestamp::from_millis(1_700_000_001_001);
+        assert_eq!(
+            unix_ts
+                .to_formatted_time(TimestampFormat::HHMMSSFFF)
+                .unwrap(),
+            "20231114221321,001"
+        );
+        assert_eq!(
+            unix_ts.to_formatted_time(TimestampFormat::HHMMSS).unwrap(),
+            "20231114221321"
+        );
+
+        // Relative timestamps continue to use HH:MM:SS[,FFF]
+        let rel_ts = Timestamp::from_millis(1001);
+        assert_eq!(
+            rel_ts
+                .to_formatted_time(TimestampFormat::HHMMSSFFF)
+                .unwrap(),
+            "00:00:01,001"
+        );
+        assert_eq!(
+            rel_ts.to_formatted_time(TimestampFormat::HHMMSS).unwrap(),
+            "00:00:01"
+        );
+
+        // Negative timestamps still fail
+        let neg_ts = Timestamp::from_millis(-1);
+        assert!(neg_ts
+            .to_formatted_time(TimestampFormat::HHMMSSFFF)
+            .is_err());
+        assert!(neg_ts.to_formatted_time(TimestampFormat::HHMMSS).is_err());
     }
 }

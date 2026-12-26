@@ -284,6 +284,29 @@ fn test_unixts_sets_c_utc_refvalue() {
     assert_eq!(options.noautotimeref, 1);
 }
 
+#[test]
+#[serial]
+fn test_ttxt_with_unixts_formats_default_date_format() {
+    let (code, options, _) = parse_to_c(&["input.ts", "--out=ttxt", "--unixts", "1700000000"]);
+    assert_eq!(code, 0);
+    assert_eq!(options.write_format, ccx_output_format::CCX_OF_TRANSCRIPT);
+    assert_eq!(
+        options.enc_cfg.date_format,
+        ccx_output_date_format::ODF_HHMMSSMS
+    );
+    assert_eq!(unsafe { utc_refvalue }, 1_700_000_000);
+
+    let mut buf = [0 as std::os::raw::c_char; 80];
+    crate::libccxr_exports::time::ccxr_millis_to_date(
+        1_700_000_000 * 1000 + 1001,
+        buf.as_mut_ptr(),
+        options.enc_cfg.date_format,
+        options.millis_separator,
+    );
+    let formatted = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+    assert_eq!(formatted, "20231114221321,001");
+}
+
 /// Long names of the options that `args` sets, as clap sees them after the legacy spellings are
 /// converted.
 fn options_set_by(args: &[&str]) -> Vec<String> {

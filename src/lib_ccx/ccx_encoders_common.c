@@ -1050,10 +1050,12 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 					continue;
 				}
 
-				if (utc_refvalue != UINT64_MAX)
+				if (utc_refvalue != UINT64_MAX && context->write_format == CCX_OF_TRANSCRIPT)
 				{
 					if (data->start_time != -1)
+					{
 						data->start_time += utc_refvalue * 1000;
+					}
 					data->end_time += utc_refvalue * 1000;
 				}
 
