@@ -419,19 +419,10 @@ int start_ccx()
 	curl_global_cleanup();
 #endif
 	// Subtitles were found but not one line could be written in the requested
-	// output format, which is not a successful run.
-	int nothing_written = 0;
-	struct encoder_ctx *enc_ctx;
-	list_for_each_entry(enc_ctx, &ctx->enc_ctx_head, list, struct encoder_ctx)
-	{
-		if (enc_ctx->transcript_dropped_subs > 0 && enc_ctx->transcript_written_subs == 0)
-		{
-			nothing_written = 1;
-			break;
-		}
-	}
-
-	dinit_libraries(&ctx);
+	// output format, which is not a successful run. The decision is taken in
+	// dinit_libraries(): tearing the decoders down can still flush a pending
+	// subtitle and write it, and the encoders are freed after that flush.
+	int nothing_written = dinit_libraries(&ctx);
 
 	if (nothing_written)
 	{
