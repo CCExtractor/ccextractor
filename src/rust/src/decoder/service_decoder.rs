@@ -880,6 +880,9 @@ impl dtvcc_service_decoder {
             let sn = tv.service_number;
             let writer_ctx = &mut encoder.dtvcc_writers[(sn - 1) as usize];
             tv.update_time_hide(timing.get_visible_end(3));
+            if is_true(encoder.filter_profanity) {
+                tv.censor_profanity();
+            }
             let transcript_settings = if !encoder.transcript_settings.is_null() {
                 &*encoder.transcript_settings
             } else {
