@@ -18,7 +18,7 @@ use super::timing::{get_scc_time_str, get_time_str};
 use super::{CCX_DTVCC_SCREENGRID_COLUMNS, CCX_DTVCC_SCREENGRID_ROWS};
 use crate::{
     bindings::*,
-    current_fps,
+    call_function_if_match, censor_word, current_fps, profane,
     utils::{is_false, is_true},
 };
 use encoding_rs::Encoding;
@@ -33,6 +33,36 @@ impl dtvcc_tv_screen {
         }
         self.time_ms_hide = -1;
         self.time_ms_show = -1;
+    }
+
+    /// Replace the letters of profane words with asterisks (`--kf`)
+    pub fn censor_profanity(&mut self) {
+        // The C word filter needs one byte per character and a final NUL. It writes 0x98 (the
+        // CEA-608 asterisk) over a match, so another byte stands for non-ASCII characters.
+        const NON_ASCII: u8 = 0xFF;
+        const CENSORED: u8 = 0x98;
+
+        for row in self.chars.iter_mut() {
+            let mut line: Vec<u8> = row
+                .iter()
+                .map(|symbol| match symbol.sym {
+                    0 => b' ',
+                    ascii @ 1..=0x7F => ascii as u8,
+                    _ => NON_ASCII,
+                })
+                .collect();
+            line.push(0);
+
+            unsafe {
+                call_function_if_match(line.as_mut_ptr(), &raw mut profane, censor_word);
+            }
+
+            for (symbol, byte) in row.iter_mut().zip(line) {
+                if byte == CENSORED {
+                    symbol.sym = b'*' as u16;
+                }
+            }
+        }
     }
 
     /// Update TV screen show time
@@ -977,6 +1007,23 @@ mod test {
             "header must come before the first caption: {:?}",
             output
         );
+    }
+
+    #[test]
+    fn test_censor_profanity_keeps_other_characters() {
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        for (col, c) in "\u{e9} damn it".chars().enumerate() {
+            screen.chars[3][col] = dtvcc_symbol::new(c as u16);
+        }
+
+        screen.censor_profanity();
+
+        let text: String = screen.chars[3][..9]
+            .iter()
+            .map(|symbol| char::from(symbol.sym as u8))
+            .collect();
+        assert_eq!(text, "\u{e9} **** it");
+        assert!(!screen.chars[3][9].is_set());
     }
 
     #[test]
