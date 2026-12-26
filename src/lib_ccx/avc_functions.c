@@ -154,7 +154,9 @@ void do_NAL(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned
 			// Flush buffered captions from the previous GOP before re-anchoring
 			// on the IDR frame so B-frames are reordered within each GOP.
 			if (dec_ctx->has_ccdata_buffered)
+			{
 				process_hdcc(enc_ctx, dec_ctx, sub);
+			}
 			dec_ctx->avc_ctx->currefpts = dec_ctx->timing->current_pts;
 			anchor_hdcc(dec_ctx, 0);
 		}
@@ -208,7 +210,9 @@ void do_NAL(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned
 void store_hevc_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
 {
 	if (dec_ctx->avc_ctx->cc_count == 0)
+	{
 		return;
+	}
 
 	if (dec_ctx->anchor_seq_number < 0)
 	{
@@ -225,7 +229,9 @@ void store_hevc_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx,
 		if (!isfinite(raw_index) || fabs(raw_index) >= MAXBFRAMES)
 		{
 			if (dec_ctx->has_ccdata_buffered)
+			{
 				process_hdcc(enc_ctx, dec_ctx, sub);
+			}
 			dec_ctx->avc_ctx->currefpts = dec_ctx->timing->current_pts;
 			anchor_hdcc(dec_ctx, 0);
 			current_index = 0;

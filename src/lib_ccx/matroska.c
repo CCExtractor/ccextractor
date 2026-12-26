@@ -2084,7 +2084,9 @@ int matroska_loop(struct lib_ccx_ctx *ctx)
 	{
 		struct lib_cc_decode *dec_ctx = update_decoder_list(ctx);
 		if (dec_ctx->has_ccdata_buffered)
+		{
 			process_hdcc(get_encoder_by_pn(ctx, 0), dec_ctx, &mkv_ctx->dec_sub);
+		}
 	}
 
 	matroska_save_all(mkv_ctx, ccx_options.mkvlang);

@@ -388,7 +388,9 @@ static int process_hevc_track(struct lib_ccx_ctx *ctx, const char *basename, GF_
 		}
 	}
 	if (dec_ctx->has_ccdata_buffered)
+	{
 		process_hdcc(get_encoder_by_pn(ctx, 0), dec_ctx, sub);
+	}
 
 	int cur_sec = (int)(get_fts(dec_ctx->timing, dec_ctx->current_field) / 1000);
 	activity_progress(100, cur_sec / 60, cur_sec % 60);

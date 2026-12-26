@@ -79,7 +79,9 @@ int ccx_mp4_process_nal_sample(struct lib_ccx_ctx *ctx, unsigned int timescale,
 	/* HEVC captions arrive as SEI inside the sample; flush the accumulated
 	 * cc_data buffer now since there's no slice-header path to do it. */
 	if (is_hevc)
+	{
 		store_hevc_hdcc(enc_ctx, dec_ctx, sub);
+	}
 
 	return 0;
 }
