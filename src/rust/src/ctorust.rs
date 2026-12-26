@@ -326,6 +326,7 @@ impl FromCType<c_uint> for StreamType {
             0x0f => StreamType::AudioAac,
             0x10 => StreamType::VideoMpeg4,
             0x1b => StreamType::VideoH264,
+            0x24 => StreamType::VideoHevc,
             0x80 => StreamType::PrivateUserMpeg2,
             0x81 => StreamType::AudioAc3,
             0x82 => StreamType::AudioHdmvDts,
@@ -809,5 +810,28 @@ impl FromCType<avc_ctx> for AvcContextRust {
             last_pic_order_cnt_lsb: ctx.last_pic_order_cnt_lsb,
             last_slice_pts: ctx.last_slice_pts,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_stream_type_from_ctype_hevc() {
+        unsafe {
+            assert_eq!(
+                StreamType::from_ctype(ccx_stream_type_CCX_STREAM_TYPE_VIDEO_HEVC),
+                Some(StreamType::VideoHevc)
+            );
+            assert_eq!(
+                StreamType::from_ctype(ccx_stream_type_CCX_STREAM_TYPE_VIDEO_H264),
+                Some(StreamType::VideoH264)
+            );
+            assert_eq!(
+                StreamType::from_ctype(0xff),
+                Some(StreamType::Unknownstream)
+            );
+        }
     }
 }
