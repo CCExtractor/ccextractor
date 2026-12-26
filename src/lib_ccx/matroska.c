@@ -1,12 +1,12 @@
-#include <assert.h>
 #include <ctype.h>
-#include <limits.h>
 #include <string.h>
 #include "lib_ccx.h"
 #include "utility.h"
 #include "matroska.h"
 #include "ccx_encoders_helpers.h"
 #include "ccx_common_timing.h"
+#include <limits.h>
+#include <assert.h>
 #include "dvb_subtitle_decoder.h"
 #include "vobsub_decoder.h"
 
@@ -1941,12 +1941,20 @@ static int language_code_matches(const char *filter, size_t filter_len, const ch
 {
 	size_t track_len = strlen(track);
 	if (filter_len == 0 || track_len == 0)
+	{
 		return 0;
+	}
 	if (filter_len != track_len)
+	{
 		return 0;
+	}
 	for (size_t i = 0; i < filter_len; i++)
+	{
 		if (tolower((unsigned char)filter[i]) != tolower((unsigned char)track[i]))
+		{
 			return 0;
+		}
+	}
 	return 1;
 }
 
@@ -1954,14 +1962,22 @@ static int bcp47_code_matches(const char *filter, size_t filter_len, const char 
 {
 	size_t track_len = strlen(track);
 	if (filter_len == 0 || track_len == 0)
+	{
 		return 0;
+	}
 	if (filter_len != track_len &&
 	    !((filter_len < track_len && track[filter_len] == '-') ||
 	      (track_len < filter_len && filter[track_len] == '-')))
+	{
 		return 0;
+	}
 	for (size_t i = 0; i < (filter_len < track_len ? filter_len : track_len); i++)
+	{
 		if (tolower((unsigned char)filter[i]) != tolower((unsigned char)track[i]))
+		{
 			return 0;
+		}
+	}
 	return 1;
 }
 
@@ -1969,28 +1985,42 @@ static int language_filter_matches(const char *filters, const char *iso639, cons
 {
 	const char *filter = filters;
 	while (isspace((unsigned char)*filter))
+	{
 		filter++;
+	}
 	size_t filter_len = strlen(filter);
 	while (filter_len > 0 && isspace((unsigned char)filter[filter_len - 1]))
+	{
 		filter_len--;
+	}
 	const char *filter_end = filter + filter_len;
 	do
 	{
 		const char *end = memchr(filter, ',', (size_t)(filter_end - filter));
 		if (!end)
+		{
 			end = filter_end;
+		}
 		const char *start = filter;
 		while (start < end && isspace((unsigned char)*start))
+		{
 			start++;
+		}
 		const char *trimmed_end = end;
 		while (trimmed_end > start && isspace((unsigned char)trimmed_end[-1]))
+		{
 			trimmed_end--;
+		}
 		size_t len = (size_t)(trimmed_end - start);
 		if ((iso639 && language_code_matches(start, len, iso639)) ||
 		    (bcp47 && bcp47_code_matches(start, len, bcp47)))
+		{
 			return 1;
+		}
 		if (end == filter_end)
+		{
 			break;
+		}
 		filter = end + 1;
 	} while (1);
 	return 0;
@@ -2006,10 +2036,14 @@ void matroska_save_all(struct matroska_ctx *mkv_ctx, char *lang)
 							      mkv_ctx->sub_tracks[i]->lang,
 							      mkv_ctx->sub_tracks[i]->lang_ietf);
 			if (matched)
+			{
 				save_sub_track(mkv_ctx, mkv_ctx->sub_tracks[i]);
+			}
 		}
 		else
+		{
 			save_sub_track(mkv_ctx, mkv_ctx->sub_tracks[i]);
+		}
 	}
 
 	// EIA-608
