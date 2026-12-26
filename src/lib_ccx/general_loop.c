@@ -1033,7 +1033,11 @@ int process_data(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, str
 	}
 	else if (data_node->bufferdatatype == CCX_ISDB_SUBTITLE)
 	{
-		isdbsub_decode(dec_ctx, data_node->buffer, data_node->len, dec_sub);
+		/* Skip if ISDB context is missing or belongs to another codec */
+		if (dec_ctx->private_data && dec_ctx->codec == CCX_CODEC_ISDB_CC)
+		{
+			isdbsub_decode(dec_ctx, data_node->buffer, data_node->len, dec_sub);
+		}
 		got = data_node->len;
 	}
 	else
@@ -1292,7 +1296,8 @@ int process_non_multiprogram_general_loop(struct lib_ccx_ctx *ctx,
 			set_fts((*dec_ctx)->timing);
 		}
 
-		if ((*data_node)->bufferdatatype == CCX_ISDB_SUBTITLE)
+		/* Skip timestamp update if ISDB context is missing or belongs to another codec */
+		if ((*data_node)->bufferdatatype == CCX_ISDB_SUBTITLE && (*dec_ctx)->private_data && (*dec_ctx)->codec == CCX_CODEC_ISDB_CC)
 		{
 			uint64_t tstamp;
 			if (ctx->demux_ctx->global_timestamp_inited)
@@ -1497,6 +1502,9 @@ int general_loop(struct lib_ccx_ctx *ctx)
 				if (!cinfo)
 				{
 					data_node = get_best_data(datalist);
+					/* Do not consume another program's ISDB stream with an unrelated dec_ctx */
+					if (data_node && data_node->codec == CCX_CODEC_ISDB_CC)
+						data_node = NULL;
 				}
 				else
 				{
