@@ -21,6 +21,7 @@ pub struct Writer<'a> {
     pub transcript_settings: &'a ccx_encoders_transcript_format,
     pub no_bom: i32,
     pub old_cc_time_end: i32,
+    pub encoding: ccx_encoding_type,
 }
 
 impl<'a> Writer<'a> {
@@ -35,6 +36,7 @@ impl<'a> Writer<'a> {
         transcript_settings: &'a ccx_encoders_transcript_format,
         no_bom: i32,
         encoded_end_frame: &[u8],
+        encoding: ccx_encoding_type,
     ) -> Self {
         Self {
             cea_708_counter,
@@ -46,6 +48,7 @@ impl<'a> Writer<'a> {
             transcript_settings,
             no_bom,
             old_cc_time_end: 0,
+            encoding,
         }
     }
     /// Write subtitles to the file
