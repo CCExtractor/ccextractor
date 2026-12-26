@@ -166,26 +166,13 @@ enum matroska_track_subtitle_codec_id
 	MATROSKA_TRACK_SUBTITLE_CODEC_ID_KATE
 };
 
-char *matroska_track_text_subtitle_id_strings[] = {
-    "S_TEXT/UTF8",
-    "S_TEXT/SSA",
-    "S_TEXT/ASS",
-    "S_TEXT/USF",
-    "S_TEXT/WEBVTT",
-    "S_IMAGE/BMP",
-    "S_VOBSUB",
-    "S_KATE"};
+extern char *matroska_track_text_subtitle_id_strings[];
+extern char *matroska_track_text_subtitle_id_extensions[];
 
-char *matroska_track_text_subtitle_id_extensions[] = {
-    "srt", "ssa", "ass",
-    "usf", "vtt", "bmp",
-    "idx", "kate", NULL // Unknown/sentinel
-};
-
-char *avc_codec_id = "V_MPEG4/ISO/AVC";
-char *hevc_codec_id = "V_MPEGH/ISO/HEVC";
-char *mpeg2_codec_id = "V_MPEG2";
-char *dvb_codec_id = "S_DVBSUB";
+extern char *avc_codec_id;
+extern char *hevc_codec_id;
+extern char *mpeg2_codec_id;
+extern char *dvb_codec_id;
 
 /* Messages */
 #define MATROSKA_INFO "\nMatroska parser info: "
@@ -278,6 +265,7 @@ void read_vint_block_skip(FILE *file);
 void parse_ebml(FILE *file);
 void parse_segment_info(FILE *file);
 struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct matroska_ctx *mkv_ctx, ULLONG cluster_timecode);
+struct matroska_sub_sentence *parse_segment_cluster_block_group_block_additions(struct matroska_ctx *mkv_ctx, ULLONG cluster_timecode);
 void parse_segment_cluster_block_group(struct matroska_ctx *mkv_ctx, ULLONG cluster_timecode);
 void parse_segment_cluster(struct matroska_ctx *mkv_ctx);
 void parse_simple_block(struct matroska_ctx *mkv_ctx, ULLONG frame_timestamp);
