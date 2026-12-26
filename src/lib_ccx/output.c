@@ -38,8 +38,15 @@ void dinit_write(struct ccx_s_write *wb)
 
 int temporarily_close_output(struct ccx_s_write *wb)
 {
-	close(wb->fh);
-	wb->fh = -1;
+	if (wb == NULL)
+	{
+		return 0;
+	}
+	if (wb->fh != -1)
+	{
+		close(wb->fh);
+		wb->fh = -1;
+	}
 	wb->temporarily_closed = 1;
 	return 0;
 }
@@ -47,16 +54,36 @@ int temporarily_close_output(struct ccx_s_write *wb)
 int temporarily_open_output(struct ccx_s_write *wb)
 {
 	int t = 0;
+	int open_errno = 0;
+
+	if (wb == NULL || wb->filename == NULL)
+	{
+		errno = EINVAL;
+		return CCX_COMMON_EXIT_FILE_CREATION_FAILED;
+	}
+
 	// Try a few times before giving up. This is because this close/open stuff exists for processes
 	// that demand exclusive access to the file, so often we'll find out that we cannot reopen the
 	// file immediately.
-	while (t < 5 && wb->fh == -1)
+	while (t < 5 && wb->fh == -1 && !terminate_asap)
 	{
 		wb->fh = open(wb->filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
-		sleep(1);
+		if (wb->fh == -1)
+		{
+			open_errno = errno;
+			t++;
+			if (t < 5 && !terminate_asap)
+			{
+				sleep(1);
+			}
+		}
 	}
 	if (wb->fh == -1)
 	{
+		if (open_errno != 0)
+		{
+			errno = open_errno;
+		}
 		return CCX_COMMON_EXIT_FILE_CREATION_FAILED;
 	}
 	wb->temporarily_closed = 0;

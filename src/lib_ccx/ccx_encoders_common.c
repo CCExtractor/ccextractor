@@ -768,6 +768,10 @@ void dinit_encoder(struct encoder_ctx **arg, LLONG current_fts)
 		return;
 	for (i = 0; i < ctx->nb_out; i++)
 	{
+		if (ctx->out[i].temporarily_closed)
+		{
+			continue;
+		}
 		if (ctx->end_credits_text != NULL)
 			try_to_add_end_credits(ctx, ctx->out + i, current_fts);
 		write_subtitle_file_footer(ctx, ctx->out + i);
@@ -1107,7 +1111,17 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 					case CCX_OF_SIMPLE_XML:
 						if (ccx_options.keep_output_closed && context->out->temporarily_closed)
 						{
-							temporarily_open_output(context->out);
+							if (temporarily_open_output(context->out) != EXIT_OK)
+							{
+								if (terminate_asap)
+								{
+									break;
+								}
+								fatal(CCX_COMMON_EXIT_FILE_CREATION_FAILED,
+								      "Failed to reopen output file: %s\nDetails : %s\n",
+								      context->out->filename ? context->out->filename : "(null)",
+								      strerror(errno));
+							}
 							write_subtitle_file_header(context, context->out);
 						}
 						wrote_something = write_cc_buffer_as_simplexml(data, context);
@@ -1282,7 +1296,7 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 
 	if (!sub->nb_data)
 		freep(&sub->data);
-	if (wrote_something && context->force_flush)
+	if (wrote_something && context->force_flush && context->out->fh != -1)
 		fsync(context->out->fh); // Don't buffer
 	return wrote_something;
 }
