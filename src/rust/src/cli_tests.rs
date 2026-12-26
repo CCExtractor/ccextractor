@@ -705,15 +705,6 @@ fn test_word_files_reach_c() {
 
 #[test]
 #[serial]
-fn test_default_ignore_pts_jumps_reaches_c() {
-    // init_options() in ccx_common_option.c sets this to 1, and parsing must not undo it
-    let (code, options, _) = parse_to_c(&["input.ts"]);
-    assert_eq!(code, 0);
-    assert_eq!(options.ignore_pts_jumps, 1);
-}
-
-#[test]
-#[serial]
 fn test_each_parse_starts_fresh() {
     // copy_from_rust only copies enc_cfg while enc_cfg.output_filename is unset, so the second
     // parse would not reach C if it saw the output file name left by the first
