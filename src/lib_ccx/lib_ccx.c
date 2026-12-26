@@ -257,15 +257,7 @@ int dinit_libraries(struct lib_ccx_ctx **ctx)
 	}
 	// The teardown above can still flush a pending subtitle and write it, so
 	// the transcript counters are only final here, before the encoders are freed.
-	int nothing_written = 0;
-	list_for_each_entry(enc_ctx, &lctx->enc_ctx_head, list, struct encoder_ctx)
-	{
-		if (enc_ctx->transcript_dropped_subs > 0 && enc_ctx->transcript_written_subs == 0)
-		{
-			nothing_written = 1;
-			break;
-		}
-	}
+	int nothing_written = transcript_dropped_subs > 0 && transcript_written_subs == 0;
 	/* Clean up all encoders separately.
 	   With multi-DVB, multiple decoders share the same program_number
 	   but have different language-specific encoders. Cleaning encoders

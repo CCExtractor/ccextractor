@@ -110,10 +110,6 @@ struct encoder_ctx
 	enum ccx_output_format write_format; // 0=Raw, 1=srt, 2=SMI
 	int generates_file;
 	struct ccx_encoders_transcript_format *transcript_settings; // Keeps the settings for generating transcript output files.
-	/* Counted by the transcript writer so a run that found subtitles but
-	   could not write a single line does not report success. */
-	unsigned int transcript_written_subs;
-	unsigned int transcript_dropped_subs;
 	int no_bom;
 	int sentence_cap; // FIX CASE? = Fix case?
 	int filter_profanity;
@@ -240,6 +236,11 @@ int write_cc_buffer_as_spupng(struct eia608_screen *data, struct encoder_ctx *co
 void write_cc_buffer_to_gui(struct eia608_screen *data, struct encoder_ctx *context);
 
 int write_cc_buffer_as_g608(struct eia608_screen *data, struct encoder_ctx *context);
+/* Counted over the whole run by the transcript writers, whichever encoder and
+   whichever output they write to, so a run that found subtitles but could not
+   write a single line does not report success. */
+extern unsigned int transcript_written_subs;
+extern unsigned int transcript_dropped_subs;
 int write_cc_buffer_as_transcript2(struct eia608_screen *data, struct encoder_ctx *context);
 
 int write_cc_line_as_transcript2(struct eia608_screen *data, struct encoder_ctx *context, int line_number);
