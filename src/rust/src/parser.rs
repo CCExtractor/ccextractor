@@ -2201,6 +2201,7 @@ pub mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_90090_sets_mpeg_clock_frequency() {
         let (_, _) = parse_args(&["--90090"]);
         unsafe {
@@ -2308,6 +2309,7 @@ pub mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_extraction_time_ffi_returns_error() {
         for option in ["--startat", "--endat"] {
             let arguments: Vec<_> = ["ccextractor", "input.scc", option, "invalid"]
