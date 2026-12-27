@@ -82,7 +82,9 @@ void update_tid_lut(struct MXFContext *ctx, uint32_t track_id, uint8_t *track_nu
 	// their number is 0 or a plain counter. Some files store them last, and
 	// they must not replace what the Source Package said about the essence.
 	if (track_number[0] == 0)
+	{
 		return;
+	}
 
 	// Update essence element key if we have track Id of caption
 	if (ctx->cap_track_id == track_id)
