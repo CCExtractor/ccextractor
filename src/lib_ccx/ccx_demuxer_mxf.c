@@ -417,7 +417,9 @@ static int mxf_read_vanc_data(struct ccx_demuxer *demux, uint64_t size, struct d
 		ret = buffered_read(demux, vanc_header, sizeof(vanc_header));
 		demux->past += ret;
 		if (ret < sizeof(vanc_header))
+		{
 			return CCX_EOF;
+		}
 		len += ret;
 
 		payload_size = RB32(vanc_header + 6);
@@ -447,9 +449,13 @@ static int mxf_read_vanc_data(struct ccx_demuxer *demux, uint64_t size, struct d
 		else
 		{
 			if (SDID == 0x01)
+			{
 				debug("Caption Type 708\n");
+			}
 			else if (SDID == 0x02)
+			{
 				debug("Caption Type 608\n");
+			}
 
 			ret = mxf_read_cdp_data(demux, cdp_size, data);
 			debug("mxf_read_cdp_data returned %d, data->len=%d\n", ret, data->len);
@@ -458,7 +464,9 @@ static int mxf_read_vanc_data(struct ccx_demuxer *demux, uint64_t size, struct d
 
 		// Checksum and padding, or the whole packet if it is not captions
 		if (len > payload_end)
+		{
 			goto error;
+		}
 		ret = buffered_skip(demux, payload_end - len);
 		demux->past += ret;
 		len += ret;
