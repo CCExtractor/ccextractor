@@ -754,6 +754,29 @@ fn path_to_cstring(path: std::path::PathBuf) -> Option<CString> {
     CString::new(bytes).ok()
 }
 
+/// Path of the file that was started, for the hash in `--version`.
+fn running_binary() -> Option<std::path::PathBuf> {
+    // When started as `ld-linux.so ./ccextractor`, current_exe() is the loader, while
+    // AT_EXECFN is ccextractor.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::{raw::c_ulong, unix::ffi::OsStrExt};
+        extern "C" {
+            fn getauxval(kind: c_ulong) -> c_ulong;
+        }
+        const AT_EXECFN: c_ulong = 31;
+        let name = unsafe { getauxval(AT_EXECFN) } as *const c_char;
+        if !name.is_null() {
+            let name = unsafe { CStr::from_ptr(name) };
+            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
+            if path.exists() {
+                return Some(path.to_path_buf());
+            }
+        }
+    }
+    std::env::current_exe().ok()
+}
+
 /// # Safety
 /// Safe if argv is a valid pointer
 ///
@@ -795,7 +818,7 @@ pub unsafe extern "C" fn ccxr_parse_parameters(argc: c_int, argv: *mut *mut c_ch
                 ErrorKind::DisplayVersion => {
                     // argv[0] is just "ccextractor" when run from PATH, so hash the
                     // binary the OS actually loaded.
-                    let exe = std::env::current_exe().ok().and_then(path_to_cstring);
+                    let exe = running_binary().and_then(path_to_cstring);
                     version(exe.as_ref().map_or(*argv as *const c_char, |p| p.as_ptr()));
                     return ExitCause::WithHelp.exit_code();
                 }
@@ -1306,5 +1329,13 @@ mod test {
         let raw = b"/opt/caf\xe9/ccextractor";
         let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(raw).into();
         assert_eq!(path_to_cstring(path).unwrap().to_bytes(), raw);
+    }
+
+    #[test]
+    fn test_running_binary() {
+        assert_eq!(
+            running_binary().unwrap().canonicalize().unwrap(),
+            std::env::current_exe().unwrap().canonicalize().unwrap()
+        );
     }
 }
