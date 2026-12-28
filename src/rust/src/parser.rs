@@ -100,14 +100,23 @@ where
     }
 }
 
+/// Word files saved by older editors can be Latin-1 (e.g. "Saïd" as byte 0xEF), which is not
+/// valid UTF-8. Such lines are read as Latin-1 instead of failing.
+fn decode_word_line(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(line) => line,
+        Err(err) => err.into_bytes().into_iter().map(char::from).collect(),
+    }
+}
+
 fn process_word_file(filename: &str, list: &mut Vec<String>) -> Result<(), std::io::Error> {
     let file = File::open(filename)?;
     let reader = BufReader::new(file);
     let mut num = 0;
 
-    for line in reader.lines() {
+    for line in reader.split(b'\n') {
         num += 1;
-        let line = line?;
+        let line = decode_word_line(line?);
         if line.starts_with('#') {
             continue;
         }
@@ -2686,6 +2695,16 @@ pub mod tests {
         let (options, _) = parse_args(&["--capfile", "words.txt"]);
         assert!(options.enc_cfg.sentence_cap);
         assert_eq!(options.sentence_cap_file.to_str(), Some("words.txt"));
+    }
+
+    #[test]
+    fn test_word_file_accepts_latin1() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"NASA\nSa\xefd\r\n").unwrap();
+
+        let mut words = vec![];
+        process_word_file(file.path().to_str().unwrap(), &mut words).unwrap();
+        assert_eq!(words, ["NASA", "Saïd"]);
     }
 
     #[test]
