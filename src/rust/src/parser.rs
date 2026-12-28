@@ -1352,13 +1352,13 @@ impl OptionsExt for Options {
         }
 
         if let Some(ref customtxt) = args.customtxt {
-            if customtxt.to_string().len() == 7 {
+            if customtxt.len() == 7 && customtxt.chars().all(|c| c == '0' || c == '1') {
                 if self.date_format == TimestampFormat::None {
                     self.date_format = TimestampFormat::HHMMSSFFF;
                 }
 
                 if !self.transcript_settings.is_final {
-                    let chars = format!("{customtxt}").chars().collect::<Vec<char>>();
+                    let chars = customtxt.chars().collect::<Vec<char>>();
                     self.transcript_settings.show_start_time = chars[0] == '1';
                     self.transcript_settings.show_end_time = chars[1] == '1';
                     self.transcript_settings.show_mode = chars[2] == '1';
@@ -1370,7 +1370,7 @@ impl OptionsExt for Options {
             } else {
                 fatal!(
                     cause = ExitCause::MalformedParameter;
-                   "Invalid customtxt value. It must be 7 digits long"
+                   "Invalid customtxt value. It must be 7 digits long, each 0 or 1"
                 );
             }
         }
@@ -3257,6 +3257,20 @@ pub mod tests {
         assert!(options.transcript_settings.relative_timestamp);
         assert!(!options.transcript_settings.xds);
         assert!(!options.transcript_settings.use_colors);
+    }
+
+    #[test]
+    fn test_customtxt_leading_zero_sets_transcript_format() {
+        // 0000101 is the documented default for transcripts; the leading
+        // zeros must not be dropped before the length check.
+        let (options, _) = parse_args(&["--customtxt", "0000101"]);
+        assert!(!options.transcript_settings.show_start_time);
+        assert!(!options.transcript_settings.show_end_time);
+        assert!(!options.transcript_settings.show_mode);
+        assert!(!options.transcript_settings.show_cc);
+        assert!(options.transcript_settings.relative_timestamp);
+        assert!(!options.transcript_settings.xds);
+        assert!(options.transcript_settings.use_colors);
     }
 
     // =========================================================================
