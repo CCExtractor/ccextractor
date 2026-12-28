@@ -73,6 +73,8 @@ static const char *stream_mode_to_string(enum ccx_stream_mode_enum mode)
 			return "McPoodle Raw";
 		case CCX_SM_RCWT:
 			return "BIN";
+		case CCX_SM_SCC:
+			return "SCC";
 		default:
 			return "Unknown";
 	}
@@ -724,6 +726,9 @@ void print_file_report(struct lib_ccx_ctx *ctx)
 			break;
 		case CCX_SM_RCWT:
 			printf("BIN\n");
+			break;
+		case CCX_SM_SCC:
+			printf("SCC\n");
 			break;
 #ifdef WTV_DEBUG
 		case CCX_SM_HEX_DUMP:
