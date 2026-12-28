@@ -630,7 +630,9 @@ pub unsafe extern "C" fn ccxr_process_dvdraw(
 // SCC (Scenarist Closed Caption) Format Processing
 // ============================================================================
 
-use crate::demuxer::scc::{is_scc_file, parse_scc_with_callbacks, SccFrameRate};
+use crate::demuxer::scc::{
+    complete_lines_len, is_scc_file, parse_scc_with_callbacks, SccFrameRate,
+};
 
 // External C function declarations for timing
 extern "C" {
@@ -689,16 +691,24 @@ pub unsafe extern "C" fn ccxr_process_scc(
 
     // Convert to string (SCC is text-based)
     // Skip UTF-8 BOM if present
-    let text_slice = if slice.len() >= 3 && slice[0] == 0xEF && slice[1] == 0xBB && slice[2] == 0xBF
-    {
-        &slice[3..]
+    let bom_len = if slice.len() >= 3 && slice[0] == 0xEF && slice[1] == 0xBB && slice[2] == 0xBF {
+        3
     } else {
-        slice
+        0
     };
 
+    // Only parse whole lines. A line cut off at the end of this chunk is not
+    // consumed, so the caller passes it in again with the next chunk.
+    let lines_len = complete_lines_len(&slice[bom_len..]);
+    if lines_len == 0 {
+        return bom_len as c_uint;
+    }
+    let text_slice = &slice[bom_len..bom_len + lines_len];
+
+    // Data that can't be used is consumed, so it is dropped as before.
     let content = match std::str::from_utf8(text_slice) {
         Ok(s) => s,
-        Err(_) => return 0,
+        Err(_) => return (bom_len + lines_len) as c_uint,
     };
 
     let fps = SccFrameRate::from_int(framerate);
@@ -706,7 +716,7 @@ pub unsafe extern "C" fn ccxr_process_scc(
     // Get the timing context from lib_cc_decode
     let timing_ctx = (*ctx).timing;
     if timing_ctx.is_null() {
-        return 0;
+        return (bom_len + lines_len) as c_uint;
     }
 
     let bytes_consumed = parse_scc_with_callbacks(
@@ -727,7 +737,7 @@ pub unsafe extern "C" fn ccxr_process_scc(
         },
     );
 
-    bytes_consumed as c_uint
+    (bom_len + bytes_consumed) as c_uint
 }
 
 #[cfg(test)]
