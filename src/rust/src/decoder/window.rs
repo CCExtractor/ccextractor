@@ -106,12 +106,15 @@ impl dtvcc_window {
                 self.anchor_horizontal,
                 self.anchor_horizontal + self.col_count,
             ),
-            dtvcc_pen_anchor_point::DTVCC_ANCHOR_POINT_TOP_CENTER => (
-                self.anchor_vertical,
-                self.anchor_vertical + self.row_count,
-                self.anchor_horizontal - self.col_count / 2,
-                self.anchor_horizontal + self.col_count / 2,
-            ),
+            dtvcc_pen_anchor_point::DTVCC_ANCHOR_POINT_TOP_CENTER => {
+                let left = self.anchor_horizontal - self.col_count / 2;
+                (
+                    self.anchor_vertical,
+                    self.anchor_vertical + self.row_count,
+                    left,
+                    left + self.col_count,
+                )
+            }
             dtvcc_pen_anchor_point::DTVCC_ANCHOR_POINT_TOP_RIGHT => (
                 self.anchor_vertical,
                 self.anchor_vertical + self.row_count,
@@ -676,6 +679,23 @@ mod test {
             pts,
         );
         assert_eq!(window.get_dimensions().unwrap(), (5, 10, 10, 20));
+    }
+
+    #[test]
+    fn test_get_dimensions_top_center_odd_widths() {
+        let anchor = dtvcc_pen_anchor_point::DTVCC_ANCHOR_POINT_TOP_CENTER as i32;
+
+        // Width 1 at column 20: [20, 21)
+        let window = create_window(anchor, (10, 20, 5, 1));
+        assert_eq!(window.get_dimensions().unwrap(), (10, 15, 20, 21));
+
+        // Width 3 at column 20: [19, 22)
+        let window = create_window(anchor, (10, 20, 5, 3));
+        assert_eq!(window.get_dimensions().unwrap(), (10, 15, 19, 22));
+
+        // Width 5 at column 20: [18, 23)
+        let window = create_window(anchor, (10, 20, 5, 5));
+        assert_eq!(window.get_dimensions().unwrap(), (10, 15, 18, 23));
     }
 
     #[test]
