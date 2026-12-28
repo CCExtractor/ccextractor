@@ -125,12 +125,7 @@ impl RecvSource {
                 );
                 info!("Binding to {}\n", port);
 
-                let addresses = [
-                    SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port),
-                    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port),
-                ];
-
-                let listener = TcpListener::bind(addresses.as_slice()).unwrap_or_else(
+                let listener = bind_tcp_listener(port).unwrap_or_else(
                     |_| fatal!(cause = ExitCause::Failure; "Unable to start server\n"),
                 );
 
@@ -381,6 +376,23 @@ impl RecvSource {
     }
 }
 
+/// Listen on `port` for both IPv6 and IPv4 clients, or only IPv4 if IPv6 is not available.
+///
+/// Windows makes IPv6 sockets IPv6-only by default, so that has to be turned off before binding.
+fn bind_tcp_listener(port: u16) -> io::Result<TcpListener> {
+    let dual_stack = || -> io::Result<TcpListener> {
+        let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
+        socket.set_only_v6(false)?;
+        // Same as `TcpListener::bind()`, which doesn't set it on Windows
+        #[cfg(not(windows))]
+        socket.set_reuse_address(true)?;
+        socket.bind(&SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port).into())?;
+        socket.listen(128)?;
+        Ok(socket.into())
+    };
+    dual_stack().or_else(|_| TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)))
+}
+
 /// Check if the received password matches with the current password.
 ///
 /// This methods attempts to read a [`Password`](Command::Password) [`Block`] from `socket`. Any
@@ -411,5 +423,31 @@ fn check_password(socket: &mut RecvSource, password: Option<&str>) -> bool {
         let _ = socket.send_block(&Block::password(""));
 
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tcp_listener_accepts_ipv4() {
+        let listener = bind_tcp_listener(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        assert!(listener.accept().is_ok());
+    }
+
+    #[test]
+    fn test_tcp_listener_accepts_ipv6() {
+        let listener = bind_tcp_listener(0).unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Without IPv6 on this machine, the listener falls back to IPv4
+        if addr.is_ipv6() {
+            TcpStream::connect((Ipv6Addr::LOCALHOST, addr.port())).unwrap();
+            assert!(listener.accept().is_ok());
+        }
     }
 }
