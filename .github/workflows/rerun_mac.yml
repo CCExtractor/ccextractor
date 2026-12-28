@@ -1,0 +1,58 @@
+name: Rerun Mac jobs that never got a runner
+
+# GitHub cancels a job when no hosted runner picks it up. This runs those jobs again, at most
+# twice in a row, and only when every failed job of the run ended that way, so real failures stay red.
+
+on:
+  workflow_run:
+    workflows: ["Build CCExtractor on Mac"]
+    types: [completed]
+
+permissions:
+  actions: write # run the jobs again
+  checks: read # read why a job failed
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Rerun the failed jobs if none of them got a runner
+        run: |
+          # A rerun started by a person starts the count again
+          if [ "$ATTEMPT" -gt 2 ]; then
+            people=$(for attempt in $((ATTEMPT - 1)) "$ATTEMPT"; do
+              gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$attempt" --jq .triggering_actor.login
+            done | grep -cvxF 'github-actions[bot]' || true)
+            if [ "$people" -eq 0 ]; then
+              echo "Already ran again twice"
+              exit 0
+            fi
+          fi
+
+          failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          for job in $failed; do
+            if ! gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' |
+              grep -q "was not acquired by Runner"; then
+              echo "Job $job failed for another reason"
+              exit 0
+            fi
+          done
+
+          # A rerun of an outdated run would cancel the newer one (see concurrency in build_mac.yml)
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          newer=$(jq -r '"repos/\(.repository.full_name)/actions/workflows/\(.workflow_id)/runs?event=\(.event)&branch=\(.head_branch | @uri)"' <<< "$run" |
+            xargs gh api | jq --argjson run "$run" \
+              '[.workflow_runs[] | select(.run_number > $run.run_number and .head_repository.id == $run.head_repository.id)] | length')
+          if [ "$newer" != 0 ]; then
+            echo "There is a newer run for this branch"
+            exit 0
+          fi
+
+          gh run rerun "$RUN_ID" --failed
