@@ -102,6 +102,20 @@ cfg_if! {
             _sub: *mut cc_subtitle,
         ){}
         fn anchor_hdcc(_ctx: *mut lib_cc_decode, _seq: c_int){}
+        /// Censors "damn", whatever the list contains
+        unsafe extern "C" fn call_function_if_match(
+            line: *mut c_uchar,
+            _list: *mut word_list,
+            modification: unsafe extern "C" fn(usize, *mut c_uchar),
+        ) {
+            let text = CStr::from_ptr(line as *const c_char).to_bytes();
+            if let Some(pos) = text.windows(4).position(|word| word == b"damn") {
+                modification(0, line.add(pos));
+            }
+        }
+        unsafe extern "C" fn censor_word(_index: usize, word: *mut c_uchar) {
+            word.write_bytes(0x98, 4);
+        }
         fn do_cb(
             _ctx: *mut lib_cc_decode,
             _cc_block: *mut c_uchar,
@@ -174,6 +188,12 @@ extern "C" {
         sub: *mut cc_subtitle,
     );
     fn anchor_hdcc(ctx: *mut lib_cc_decode, seq: c_int);
+    fn call_function_if_match(
+        line: *mut c_uchar,
+        list: *mut word_list,
+        modification: unsafe extern "C" fn(usize, *mut c_uchar),
+    );
+    fn censor_word(index: usize, word: *mut c_uchar);
     fn do_cb(ctx: *mut lib_cc_decode, cc_block: *mut c_uchar, sub: *mut cc_subtitle) -> c_int;
     fn decode_vbi(
         dec_ctx: *mut lib_cc_decode,
