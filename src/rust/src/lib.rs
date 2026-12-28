@@ -754,6 +754,26 @@ fn path_to_cstring(path: std::path::PathBuf) -> Option<CString> {
     CString::new(bytes).ok()
 }
 
+/// The .AppImage file `exe` was started from, if `exe` is the main program of the AppImage
+/// mounted at `appdir`.
+///
+/// Any program started by an AppImage inherits `APPDIR` and `APPIMAGE`, so they don't prove that
+/// `exe` is part of it. AppRun links to `ccextractor`, which in the OCR builds is a script that
+/// starts `ccextractor.bin` (see linux/build_appimage.sh).
+#[cfg(target_os = "linux")]
+fn appimage_file(
+    exe: &std::path::Path,
+    appdir: Option<std::ffi::OsString>,
+    appimage: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    let main_program = std::path::Path::new(&appdir?).join("AppRun");
+    let main_program = main_program.canonicalize().ok()?;
+    if exe.canonicalize().ok()?.with_extension("") != main_program {
+        return None;
+    }
+    appimage.map(Into::into)
+}
+
 /// Path of the file that was started, for the hash in `--version`.
 fn running_binary() -> Option<std::path::PathBuf> {
     // When started as `ld-linux.so ./ccextractor`, current_exe() is the loader, while
@@ -769,6 +789,13 @@ fn running_binary() -> Option<std::path::PathBuf> {
         if !name.is_null() {
             let name = unsafe { CStr::from_ptr(name) };
             let path = std::path::Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
+            // Users have the .AppImage file, not the binary inside it.
+            let appimage = appimage_file(
+                path,
+                std::env::var_os("APPDIR"),
+                std::env::var_os("APPIMAGE"),
+            );
+            let path = appimage.as_deref().unwrap_or(path);
             if path.exists() {
                 return Some(path.to_path_buf());
             }
@@ -1337,5 +1364,32 @@ mod test {
             running_binary().unwrap().canonicalize().unwrap(),
             std::env::current_exe().unwrap().canonicalize().unwrap()
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_appimage_file() {
+        let dir = std::env::temp_dir().join(format!("ccx_appimage_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("usr/bin")).unwrap();
+        for name in ["ccextractor", "ccextractor.bin", "other"] {
+            std::fs::write(dir.join("usr/bin").join(name), "").unwrap();
+        }
+        std::os::unix::fs::symlink("usr/bin/ccextractor", dir.join("AppRun")).unwrap();
+        let file = |exe: &str| {
+            appimage_file(
+                &dir.join(exe),
+                Some(dir.clone().into()),
+                Some("/x.AppImage".into()),
+            )
+        };
+        let results = [
+            file("AppRun"),
+            file("usr/bin/ccextractor.bin"),
+            file("usr/bin/other"),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let appimage = Some(std::path::PathBuf::from("/x.AppImage"));
+        assert_eq!(results, [appimage.clone(), appimage, None]);
     }
 }
