@@ -255,7 +255,8 @@ int start_ccx()
 #endif
 				if (ccx_options.print_file_reports)
 					print_file_report(ctx);
-				if (!ret)
+				// Negative values are errors (the file couldn't be opened or read), not captions
+				if (!ret && tmp > 0)
 					ret = tmp;
 				break;
 			case CCX_SM_MKV:
