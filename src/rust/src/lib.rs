@@ -59,7 +59,7 @@ use std::os::raw::c_ulong;
 use std::os::raw::{c_uchar, c_void};
 use std::{
     collections::HashSet,
-    ffi::CStr,
+    ffi::{CStr, CString},
     io::Write,
     os::raw::{c_char, c_double, c_int, c_uint},
 };
@@ -743,6 +743,17 @@ fn normalize_legacy_args(args: Vec<String>) -> Vec<String> {
     normalized
 }
 
+/// Convert a path to a C string without changing it, or `None` if that is not possible.
+///
+/// Unix paths can contain any bytes, so they are not always valid UTF-8.
+fn path_to_cstring(path: std::path::PathBuf) -> Option<CString> {
+    #[cfg(unix)]
+    let bytes = std::os::unix::ffi::OsStringExt::into_vec(path.into_os_string());
+    #[cfg(not(unix))]
+    let bytes = path.to_str()?;
+    CString::new(bytes).ok()
+}
+
 /// # Safety
 /// Safe if argv is a valid pointer
 ///
@@ -784,9 +795,7 @@ pub unsafe extern "C" fn ccxr_parse_parameters(argc: c_int, argv: *mut *mut c_ch
                 ErrorKind::DisplayVersion => {
                     // argv[0] is just "ccextractor" when run from PATH, so hash the
                     // binary the OS actually loaded.
-                    let exe = std::env::current_exe().ok().and_then(|p| {
-                        std::ffi::CString::new(p.to_string_lossy().into_owned()).ok()
-                    });
+                    let exe = std::env::current_exe().ok().and_then(path_to_cstring);
                     version(exe.as_ref().map_or(*argv as *const c_char, |p| p.as_ptr()));
                     return ExitCause::WithHelp.exit_code();
                 }
@@ -1280,5 +1289,22 @@ mod test {
         assert_eq!(normalize_legacy_option("-".to_string()), "-".to_string());
         // Double dash alone (end of options marker)
         assert_eq!(normalize_legacy_option("--".to_string()), "--".to_string());
+    }
+
+    #[test]
+    fn test_path_to_cstring_utf8() {
+        let path = std::path::PathBuf::from("/opt/caf\u{e9} x/ccextractor");
+        assert_eq!(
+            path_to_cstring(path).unwrap().to_bytes(),
+            "/opt/caf\u{e9} x/ccextractor".as_bytes()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_path_to_cstring_keeps_non_utf8_bytes() {
+        let raw = b"/opt/caf\xe9/ccextractor";
+        let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(raw).into();
+        assert_eq!(path_to_cstring(path).unwrap().to_bytes(), raw);
     }
 }
