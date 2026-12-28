@@ -1752,10 +1752,12 @@ void save_sub_track(struct matroska_ctx *mkv_ctx, struct matroska_sub_track *tra
 	{
 		filename = generate_filename_from_track(mkv_ctx, track);
 		mprint("\nOutput file: %s", filename);
+		// Like init_write(): with --append, add to an existing file instead of replacing it
+		int open_mode = ccx_options.enc_cfg.append_mode ? O_APPEND : O_TRUNC;
 #ifdef WIN32
-		desc = open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, S_IREAD | S_IWRITE);
+		desc = open(filename, O_WRONLY | O_CREAT | open_mode, S_IREAD | S_IWRITE);
 #else
-		desc = open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, S_IWUSR | S_IRUSR);
+		desc = open(filename, O_WRONLY | O_CREAT | open_mode, S_IWUSR | S_IRUSR);
 #endif
 		free(filename);
 	}
