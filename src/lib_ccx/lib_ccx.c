@@ -216,7 +216,7 @@ end:
 	return ctx;
 }
 
-void dinit_libraries(struct lib_ccx_ctx **ctx)
+int dinit_libraries(struct lib_ccx_ctx **ctx)
 {
 	struct lib_ccx_ctx *lctx = *ctx;
 	struct encoder_ctx *enc_ctx;
@@ -255,6 +255,9 @@ void dinit_libraries(struct lib_ccx_ctx **ctx)
 		list_del(&dec_ctx->list);
 		dinit_cc_decode(&dec_ctx);
 	}
+	// The teardown above can still flush a pending subtitle and write it, so
+	// the transcript counters are only final here, before the encoders are freed.
+	int nothing_written = transcript_dropped_subs > 0 && transcript_written_subs == 0;
 	/* Clean up all encoders separately.
 	   With multi-DVB, multiple decoders share the same program_number
 	   but have different language-specific encoders. Cleaning encoders
@@ -285,6 +288,7 @@ void dinit_libraries(struct lib_ccx_ctx **ctx)
 		lctx->inputfile = NULL;
 	}
 	freep(ctx);
+	return nothing_written;
 }
 
 int is_decoder_processed_enough(struct lib_ccx_ctx *ctx)
