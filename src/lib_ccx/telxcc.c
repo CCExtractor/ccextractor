@@ -553,7 +553,16 @@ struct telx_held_cue
 static void telx_add_sub_text(struct cc_subtitle *sub, char *text, uint64_t show_timestamp, uint64_t hide_timestamp,
 			      char *info, uint16_t teletext_page)
 {
-	add_cc_sub_text(sub, text, show_timestamp, hide_timestamp, info, "TLT", CCX_ENC_UTF_8);
+	// Every teletext subtitle passes through here, so apply --delay here (encode_sub() does it for CEA-608).
+	// --startat and --endat were already checked against the original times in process_page().
+	LLONG start = (LLONG)show_timestamp + ccx_options.subs_delay;
+	LLONG end = (LLONG)hide_timestamp + ccx_options.subs_delay;
+	if (start < 0 || end <= 0)
+	{
+		return; // The delay moved it before the start of the file, so skip it like CEA-608 does
+	}
+
+	add_cc_sub_text(sub, text, start, end, info, "TLT", CCX_ENC_UTF_8);
 
 	// Set teletext page number for multi-page extraction (issue #665)
 	// Find the last subtitle node and set its teletext_page (in decimal format)
