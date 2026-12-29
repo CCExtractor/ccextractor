@@ -243,6 +243,7 @@ int ccx_mp4_process_tx3g_packet(struct lib_ccx_ctx *ctx,
 
 	/* Set up subtitle for deferred encoding */
 	sub->type = CC_TEXT;
+	sub->enc_type = CCX_ENC_UTF_8; // tx3g text is UTF-8
 	sub->start_time = start_ms;
 	if (sub->data != NULL)
 		free(sub->data);
@@ -274,7 +275,10 @@ void ccx_mp4_flush_tx3g(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub, long l
 	if (sub->data != NULL)
 	{
 		sub->end_time = end_ms;
-		encode_sub(enc_ctx, sub);
+		if (apply_extraction_options_to_text(ctx, sub))
+		{
+			encode_sub(enc_ctx, sub);
+		}
 	}
 }
 

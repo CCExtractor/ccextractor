@@ -158,7 +158,7 @@ struct lib_ccx_ctx
 };
 
 struct lib_ccx_ctx *init_libraries(struct ccx_s_options *opt);
-void dinit_libraries(struct lib_ccx_ctx **ctx);
+int dinit_libraries(struct lib_ccx_ctx **ctx);
 
 extern void ccxr_init_basic_logger();
 extern void ccxr_update_logger_target();
@@ -331,6 +331,7 @@ struct lib_cc_decode *update_decoder_list(struct lib_ccx_ctx *ctx);
 
 struct encoder_ctx *update_encoder_list_cinfo(struct lib_ccx_ctx *ctx, struct cap_info *cinfo);
 struct encoder_ctx *update_encoder_list(struct lib_ccx_ctx *ctx);
+int apply_extraction_options_to_text(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub);
 struct encoder_ctx *get_encoder_by_pn(struct lib_ccx_ctx *ctx, int pn);
 int process_non_multiprogram_general_loop(struct lib_ccx_ctx *ctx,
 					  struct demuxer_data **datalist,
@@ -346,6 +347,8 @@ int decode_vbi(struct lib_cc_decode *dec_ctx, uint8_t field, unsigned char *buff
 #ifndef DISABLE_RUST
 // Rust FFI function to set encoder on persistent CEA-708 decoder
 void ccxr_dtvcc_set_encoder(void *dtvcc_rust, struct encoder_ctx *encoder);
+// Rust FFI function that passes cc_data triplets to the CEA-708 decoder
+int ccxr_process_cc_data(struct lib_cc_decode *dec_ctx, unsigned char *cc_data, int cc_count);
 #endif
 
 #endif

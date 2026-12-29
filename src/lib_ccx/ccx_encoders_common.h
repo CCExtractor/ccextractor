@@ -64,6 +64,19 @@ struct ccx_mcc_caption_time
 	unsigned int frame;
 };
 
+/* The part of the encoder's state that belongs to one output file */
+struct encoder_output_state
+{
+	unsigned int srt_counter;
+	unsigned int wrote_webvtt_header;
+	char wrote_ccd_channel_header;
+	int startcredits_displayed;
+	int new_sentence;
+	LLONG last_displayed_subs_ms;
+	LLONG scc_last_transmission_end;
+	LLONG scc_last_display_end;
+};
+
 /**
  * Context of encoder, This structure gives single interface
  * to all encoder
@@ -94,6 +107,8 @@ struct encoder_ctx
 	struct ccx_s_write *out;
 	/* number of member in array of write out array */
 	int nb_out;
+	/* State of the field 2 file, used with --output-field both */
+	struct encoder_output_state field_2_state;
 	/* Input file format used in Teletext for exceptional output */
 	unsigned int in_fileformat; // 1 = Normal, 2 = Teletext
 	/* Keep output file closed when not actually writing to it and start over each time (add headers, etc) */
@@ -236,6 +251,11 @@ int write_cc_buffer_as_spupng(struct eia608_screen *data, struct encoder_ctx *co
 void write_cc_buffer_to_gui(struct eia608_screen *data, struct encoder_ctx *context);
 
 int write_cc_buffer_as_g608(struct eia608_screen *data, struct encoder_ctx *context);
+/* Counted over the whole run by the transcript writers, whichever encoder and
+   whichever output they write to, so a run that found subtitles but could not
+   write a single line does not report success. */
+extern unsigned int transcript_written_subs;
+extern unsigned int transcript_dropped_subs;
 int write_cc_buffer_as_transcript2(struct eia608_screen *data, struct encoder_ctx *context);
 
 int write_cc_line_as_transcript2(struct eia608_screen *data, struct encoder_ctx *context, int line_number);
