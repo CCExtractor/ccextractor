@@ -224,8 +224,10 @@ impl TimingContext {
             }
         }
 
-        // If min_pts was set just before a rollover we compensate by "roll-oving" it too
-        if self.pts_set == PtsSet::MinPtsSet && !self.min_pts_adjusted {
+        // If min_pts was set just before a rollover we compensate by "roll-oving" it too.
+        // Skip when a PTS jump was already detected, otherwise overwriting min_pts here
+        // makes the jump-resync calculation (sync_pts - min_pts) subtract a huge negative offset.
+        if self.pts_set == PtsSet::MinPtsSet && !self.min_pts_adjusted && !pts_jump {
             // We want to be aware of the upcoming rollover, not after it happened, so we don't take
             // the 3 most significant bits but the 3 next ones
             let min_pts_big_bits = (self.min_pts.as_i64() >> 30) & 7;
@@ -728,5 +730,128 @@ impl GlobalTimingInfo {
 impl Default for TimingContext {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, MutexGuard};
+
+    const CLOCK_90K: i64 = 90_000;
+
+    /// Serializes access to the process-global `GLOBAL_TIMING_INFO` across unit tests.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_and_reset_globals() -> MutexGuard<'static, ()> {
+        use crate::util::log::{set_logger, CCExtractorLogger, DebugMessageMask, OutputTarget};
+
+        let _ = set_logger(CCExtractorLogger::new(
+            OutputTarget::Quiet,
+            DebugMessageMask::default(),
+            false,
+        ));
+        let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut info = GLOBAL_TIMING_INFO
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *info = GlobalTimingInfo::new();
+        info.mpeg_clock_freq = CLOCK_90K;
+        drop(info);
+        guard
+    }
+
+    fn init_with_iframe(ctx: &mut TimingContext, pts: i64) {
+        ctx.current_picture_coding_type = FrameType::IFrame;
+        ctx.set_current_pts(MpegClockTick::new(pts));
+        assert!(ctx.set_fts());
+        assert_eq!(ctx.pts_set, PtsSet::MinPtsSet);
+    }
+
+    #[test]
+    fn set_fts_rollover_compensation_with_sync_check_disabled() {
+        let _guard = lock_and_reset_globals();
+        GLOBAL_TIMING_INFO
+            .write()
+            .unwrap()
+            .timing_settings
+            .disable_sync_check = true;
+
+        let mut ctx = TimingContext::new();
+        // min_pts just after 33-bit rollover (top 3 bits == 0).
+        init_with_iframe(&mut ctx, 1_000);
+        assert!(!ctx.min_pts_adjusted);
+
+        // Frame just before rollover (top 3 bits == 7).
+        let pre_rollover = 7_i64 << 30;
+        ctx.set_current_pts(MpegClockTick::new(pre_rollover));
+        assert!(ctx.set_fts());
+        assert_eq!(ctx.min_pts.as_i64(), pre_rollover);
+        assert!(ctx.min_pts_adjusted);
+        assert_eq!(ctx.fts_now.millis(), 0);
+    }
+
+    #[test]
+    fn set_fts_rollover_locks_min_pts_adjusted_in_middle_range() {
+        let _guard = lock_and_reset_globals();
+        GLOBAL_TIMING_INFO
+            .write()
+            .unwrap()
+            .timing_settings
+            .disable_sync_check = true;
+
+        let mut ctx = TimingContext::new();
+        init_with_iframe(&mut ctx, 1_000);
+        assert!(!ctx.min_pts_adjusted);
+
+        let mid_pts = 1_i64 << 30;
+        ctx.set_current_pts(MpegClockTick::new(mid_pts));
+        assert!(ctx.set_fts());
+        assert_eq!(ctx.min_pts.as_i64(), 1_000);
+        assert!(ctx.min_pts_adjusted);
+    }
+
+    #[test]
+    fn set_fts_rollover_with_sync_check_enabled_preserves_fts_offset() {
+        let _guard = lock_and_reset_globals();
+        let mut ctx = TimingContext::new();
+        init_with_iframe(&mut ctx, 1_000);
+
+        // A frame just before the 33-bit rollover triggers pts_jump before rollover
+        // compensation. Skipping rollover min_pts replacement when pts_jump is set
+        // keeps (sync_pts - min_pts) from subtracting a huge negative offset.
+        let pre_rollover = 7_i64 << 30;
+        ctx.current_picture_coding_type = FrameType::IFrame;
+        ctx.set_current_pts(MpegClockTick::new(pre_rollover));
+        assert!(ctx.set_fts());
+        assert!(GLOBAL_TIMING_INFO.read().unwrap().pts_big_change);
+        assert_eq!(ctx.fts_offset.millis(), 0);
+        assert_eq!(ctx.fts_now.millis(), 0);
+        assert_eq!(ctx.fts_max.millis(), 0);
+        assert_eq!(ctx.min_pts.as_i64(), pre_rollover);
+        assert_eq!(ctx.sync_pts2fts_fts.millis(), 0);
+    }
+
+    #[test]
+    fn set_fts_negative_rollover_pts_jump_preserves_fts_offset() {
+        let _guard = lock_and_reset_globals();
+        let mut ctx = TimingContext::new();
+        init_with_iframe(&mut ctx, 1_000);
+
+        // Matches the MPEG-TS demuxer output (stream_functions.c decrements
+        // rollover_bits when 7 << 30 follows top 3 bits 0, producing -1 << 30 =
+        // -1_073_741_824). Its bits 32..30 are still 7, so without skipping
+        // rollover adjustment on pts_jump, (sync_pts - min_pts) adds +11_930_475 ms.
+        let rolled_back = -1_i64 << 30;
+        assert_eq!(rolled_back, -1_073_741_824);
+        ctx.current_picture_coding_type = FrameType::IFrame;
+        ctx.set_current_pts(MpegClockTick::new(rolled_back));
+        assert!(ctx.set_fts());
+        assert!(GLOBAL_TIMING_INFO.read().unwrap().pts_big_change);
+        assert_eq!(ctx.fts_offset.millis(), 0);
+        assert_eq!(ctx.fts_now.millis(), 0);
+        assert_eq!(ctx.fts_max.millis(), 0);
+        assert_eq!(ctx.min_pts.as_i64(), rolled_back);
+        assert_eq!(ctx.sync_pts2fts_fts.millis(), 0);
     }
 }
