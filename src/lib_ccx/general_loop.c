@@ -345,6 +345,12 @@ int general_get_more_data(struct lib_ccx_ctx *ctx, struct demuxer_data **data)
 	do
 	{
 		want = (int)(BUFSIZE - ptr->len);
+		// Don't read past the end of the file: the read that reaches it closes
+		// the file and prints the --out=report report before this chunk is decoded.
+		if (ccx_options.input_source == CCX_DS_FILE && ctx->inputsize > 0 && ctx->inputsize - ctx->demux_ctx->past < want)
+			want = (int)(ctx->inputsize - ctx->demux_ctx->past);
+		if (want <= 0)
+			break;
 		result = buffered_read(ctx->demux_ctx, ptr->buffer + ptr->len, want); // This is a macro.
 		// 'result' HAS the number of bytes read
 		ctx->demux_ctx->past = ctx->demux_ctx->past + result;
