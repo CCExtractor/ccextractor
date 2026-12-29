@@ -264,7 +264,7 @@ void dinit_libraries(struct lib_ccx_ctx **ctx)
 		struct encoder_ctx *enc_tmp;
 		list_for_each_entry_safe(enc_ctx, enc_tmp, &lctx->enc_ctx_head, list, struct encoder_ctx)
 		{
-			LLONG cfts = 0; // Use 0 as fallback (decoders are still alive)
+			LLONG cfts = 0; // End credits get no decoder timestamp here
 			list_del(&enc_ctx->list);
 			dinit_encoder(&enc_ctx, cfts);
 		}
