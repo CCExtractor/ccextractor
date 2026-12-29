@@ -541,16 +541,20 @@ int parse_ad_cdp(unsigned char *cdp, size_t len, struct demuxer_data *data)
 	debug("header sequence counter: %d  (0x%x)\n", cdp_header_sequence_counter, cdp_header_sequence_counter);
 
 	/**
-	 * CDP spec does not allow to have multiple section in single packet
-	 * therefor if else if ladder does not require switch with while
+	 * An optional time code section comes before the cc data: its 0x71
+	 * identifier and 4 bytes. At least the 4 byte footer follows it.
 	 */
 	if (*cdp == 0x71)
 	{
-		cdp++;
-		log("Ignore Time code section\n");
-		return -1;
+		if (len - (size_t)(cdp - cdp_start) < 5 + 4)
+		{
+			log("Time code section exceeds remaining CDP length\n");
+			return CCX_EINVAL;
+		}
+		cdp += 5;
 	}
-	else if (*cdp == 0x72)
+
+	if (*cdp == 0x72)
 	{
 		uint16_t cc_count;
 

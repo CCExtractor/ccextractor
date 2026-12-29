@@ -633,8 +633,15 @@ unsigned char *ccdp_find_data(unsigned char *ccdp_atom_content, unsigned int len
 
 	if (cdp_timecode_added)
 	{
-		data += 4;
-		len -= 4;
+		// The section is its 0x71 identifier and 4 bytes of time code,
+		// and the cc data identifier and count are read after it
+		if (len < 5 + 2)
+		{
+			dbg_print(CCX_DMT_PARSE, "mp4-708-cdp: time code section does not fit\n");
+			return NULL;
+		}
+		data += 5;
+		len -= 5;
 	}
 
 	if (data[0] != CDP_SECTION_DATA)

@@ -307,6 +307,17 @@ static int mxf_read_cdp_data(struct ccx_demuxer *demux, int size, struct demuxer
 
 	ret = buffered_get_byte(demux);
 	len++;
+	// An optional time code section comes before the cc data: its 0x71
+	// identifier and 4 bytes. At least the 4 byte footer follows it.
+	if (ret == 0x71 && size - len >= 4 + 4)
+	{
+		buffered_skip(demux, 4);
+		demux->past += 4;
+		len += 4;
+
+		ret = buffered_get_byte(demux);
+		len++;
+	}
 	if (ret != 0x72) // Skip if its not cdata identifier
 		goto error;
 
