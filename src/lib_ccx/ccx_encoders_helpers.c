@@ -129,6 +129,9 @@ void call_function_if_match(unsigned char *line, struct word_list *list, void (*
 	    '.', '/', ':', '^', '_',
 	    '{', '|', '}', '~', '\0'};
 
+	// Also before the words: censoring a word first would hide an entry that contains it
+	match_entries_with_delimiters(line, list, (char *)delim, modification);
+
 	unsigned char *line_token = strdup(line);
 	if (line_token == NULL)
 	{
