@@ -55,16 +55,19 @@ static void ms_to_frame(struct encoder_ctx *ctx, struct ccx_mcc_caption_time *ca
 		ctx->next_caption_time.second = ctx->next_caption_time.second + 1;
 	}
 
-	if ((dropframe_flag == CCX_TRUE) && (ctx->next_caption_time.second == 0) &&
-	    (ctx->next_caption_time.frame == 0) && ((ctx->next_caption_time.minute % 10) != 0))
-	{
-		ctx->next_caption_time.frame = 2;
-	}
-
 	if (ctx->next_caption_time.second >= 60)
 	{
 		ctx->next_caption_time.second = 0;
 		ctx->next_caption_time.minute = ctx->next_caption_time.minute + 1;
+
+		// Skip timecode labels to compensate for fractional frame rates.
+		if (dropframe_flag == CCX_TRUE && ctx->next_caption_time.minute % 10 != 0)
+		{
+			if (frame_roll_over == 30)
+				ctx->next_caption_time.frame = 2;
+			else if (frame_roll_over == 60)
+				ctx->next_caption_time.frame = 4;
+		}
 	}
 
 	if (ctx->next_caption_time.minute >= 60)
