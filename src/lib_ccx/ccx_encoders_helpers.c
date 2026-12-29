@@ -189,6 +189,19 @@ int clever_capitalize(struct encoder_ctx *context, unsigned char *line, unsigned
 			case ' ':
 			case 0x89: // This is a transparent space
 			case '-':
+			// Brackets, quotes, ">>" and music notes can come before the first letter of a sentence
+			case '(':
+			case ')':
+			case '[':
+			case ']':
+			case '>':
+			case '"':
+			case '\'':
+			case 0x83: // Inverted question mark
+			case 0x87: // Music note
+			case 0x97: // Inverted exclamation mark
+			case 0x9e: // Opening quotation mark
+			case 0x9f: // Closing quotation mark
 				break;
 			case '.': // Fallthrough
 			case '?': // Fallthrough
