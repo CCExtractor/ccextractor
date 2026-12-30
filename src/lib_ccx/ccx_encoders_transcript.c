@@ -29,6 +29,9 @@ int write_cc_bitmap_as_transcript(struct cc_subtitle *sub, struct encoder_ctx *c
 	{
 		if (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER))
 		{
+			if (ensure_output_opened(context->out) != EXIT_OK)
+				goto cleanup;
+
 			char *token = NULL;
 			token = paraof_ocrtext(sub, context);
 			if (context->transcript_settings->showStartTime)
@@ -99,6 +102,7 @@ int write_cc_bitmap_as_transcript(struct cc_subtitle *sub, struct encoder_ctx *c
 			transcript_written_subs++;
 		}
 	}
+cleanup:
 #endif
 
 	sub->nb_data = 0;
@@ -146,6 +150,12 @@ int write_cc_subtitle_as_transcript(struct cc_subtitle *sub, struct encoder_ctx 
 			if (length <= 0)
 			{
 				continue;
+			}
+
+			if (ensure_output_opened(context->out) != EXIT_OK)
+			{
+				wrote_something = 0;
+				break;
 			}
 
 			if (wrote_something)
@@ -270,6 +280,9 @@ int write_cc_line_as_transcript2(struct eia608_screen *data, struct encoder_ctx 
 			return 0;
 		}
 
+		if (ensure_output_opened(context->out) != EXIT_OK)
+			return 0;
+
 		if (context->transcript_settings->showStartTime)
 		{
 			char buf1[80];
@@ -363,6 +376,8 @@ int write_cc_buffer_as_transcript2(struct eia608_screen *data, struct encoder_ct
 		{
 			if (wrote_something)
 			{
+				if (ensure_output_opened(context->out) != EXIT_OK)
+					break;
 				ret = write(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
 				if (ret < context->encoded_crlf_length)
 				{
@@ -374,7 +389,7 @@ int write_cc_buffer_as_transcript2(struct eia608_screen *data, struct encoder_ct
 		}
 	}
 
-	if (wrote_something)
+	if (wrote_something && context->out->fh >= 0)
 	{
 		transcript_written_subs++;
 		ret = write(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);

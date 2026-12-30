@@ -10,6 +10,9 @@ int write_cc_buffer_as_g608(struct eia608_screen *data, struct encoder_ctx *cont
 	unsigned h2, m2, s2, ms2;
 	int wrote_something = 0;
 
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return 0;
+
 	millis_to_time(data->start_time, &h1, &m1, &s1, &ms1);
 	millis_to_time(data->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
 	char timeline[128];

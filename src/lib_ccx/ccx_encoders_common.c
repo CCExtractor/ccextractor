@@ -133,6 +133,8 @@ int write_subtitle_file_footer(struct encoder_ctx *ctx, struct ccx_s_write *out)
 	switch (ctx->write_format)
 	{
 		case CCX_OF_SAMI:
+			if (out->fh < 0)
+				break;
 			snprintf((char *)str, sizeof(str), "</BODY></SAMI>\n");
 			if (ctx->encoding != CCX_ENC_UNICODE)
 			{
@@ -146,6 +148,8 @@ int write_subtitle_file_footer(struct encoder_ctx *ctx, struct ccx_s_write *out)
 			}
 			break;
 		case CCX_OF_SMPTETT:
+			if (out->fh < 0)
+				break;
 			snprintf((char *)str, sizeof(str), "    </div>\n  </body>\n</tt>\n");
 			if (ctx->encoding != CCX_ENC_UNICODE)
 			{
@@ -159,9 +163,13 @@ int write_subtitle_file_footer(struct encoder_ctx *ctx, struct ccx_s_write *out)
 			}
 			break;
 		case CCX_OF_SPUPNG:
+			if (out->fh < 0)
+				break;
 			write_spumux_footer(out);
 			break;
 		case CCX_OF_SIMPLE_XML:
+			if (out->fh < 0)
+				break;
 			snprintf((char *)str, sizeof(str), "</captions>\n");
 			if (ctx->encoding != CCX_ENC_UNICODE)
 			{
@@ -176,12 +184,14 @@ int write_subtitle_file_footer(struct encoder_ctx *ctx, struct ccx_s_write *out)
 			break;
 		case CCX_OF_SCC:
 		case CCX_OF_CCD:
+			if (out->fh < 0)
+				break;
 			ret = write(out->fh, ctx->encoded_crlf, ctx->encoded_crlf_length);
 			break;
 		case CCX_OF_WEBVTT:
-			// Ensure WebVTT header is written even if no subtitles were found (issue #1743)
-			// This is required for HLS compatibility
-			if (!ctx->wrote_webvtt_header)
+			// Only emit the fallback header if an output file was already opened
+			// (or append mode is active) so empty caption runs stay lazy.
+			if (!ctx->wrote_webvtt_header && (out->fh >= 0 || out->append_mode))
 			{
 				write_webvtt_header(ctx);
 			}
@@ -200,6 +210,8 @@ static int write_bom(struct encoder_ctx *ctx, struct ccx_s_write *out)
 	{
 		if (ctx->encoding == CCX_ENC_UTF_8)
 		{ // Write BOM
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			ret = write(out->fh, UTF8_BOM, sizeof(UTF8_BOM));
 			if (ret < sizeof(UTF8_BOM))
 			{
@@ -209,6 +221,8 @@ static int write_bom(struct encoder_ctx *ctx, struct ccx_s_write *out)
 		}
 		if (ctx->encoding == CCX_ENC_UNICODE)
 		{ // Write BOM
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			ret = write(out->fh, LITTLE_ENDIAN_BOM, sizeof(LITTLE_ENDIAN_BOM));
 			if (ret < sizeof(LITTLE_ENDIAN_BOM))
 			{
@@ -228,6 +242,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 	switch (ctx->write_format)
 	{
 		case CCX_OF_CCD:
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			if (write(out->fh, CCD_HEADER, sizeof(CCD_HEADER) - 1) == -1 || write(out->fh, ctx->encoded_crlf, ctx->encoded_crlf_length) == -1)
 			{
 				mprint("Unable to write CCD header to file\n");
@@ -235,6 +251,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 			}
 			break;
 		case CCX_OF_SCC:
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			if (write(out->fh, SCC_HEADER, sizeof(SCC_HEADER) - 1) == -1)
 			{
 				mprint("Unable to write SCC header to file\n");
@@ -249,6 +267,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 		case CCX_OF_SSA:
 			if (write_bom(ctx, out) < 0)
 				return -1;
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			REQUEST_BUFFER_CAPACITY(ctx, strlen(ssa_header) * 3);
 			used = encode_line(ctx, ctx->buffer, (unsigned char *)ssa_header);
 			if (write(out->fh, ctx->buffer, used) < used)
@@ -259,6 +279,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 			break;
 		case CCX_OF_WEBVTT:
 			if (write_bom(ctx, out) < 0)
+				return -1;
+			if (ensure_output_opened(out) != EXIT_OK)
 				return -1;
 			for (int i = 0; webvtt_header[i] != NULL; i++)
 			{
@@ -286,6 +308,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 			// fprintf_encoded (wb->fh, sami_header);
 			if (write_bom(ctx, out) < 0)
 				return -1;
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			REQUEST_BUFFER_CAPACITY(ctx, strlen(sami_header) * 3);
 			used = encode_line(ctx, ctx->buffer, (unsigned char *)sami_header);
 			if (write(out->fh, ctx->buffer, used) < used)
@@ -297,6 +321,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 		case CCX_OF_SMPTETT: // This header brought to you by McPoodle's CCASDI
 			// fprintf_encoded (wb->fh, sami_header);
 			if (write_bom(ctx, out) < 0)
+				return -1;
+			if (ensure_output_opened(out) != EXIT_OK)
 				return -1;
 			REQUEST_BUFFER_CAPACITY(ctx, strlen(smptett_header) * 3);
 			used = encode_line(ctx, ctx->buffer, (unsigned char *)smptett_header);
@@ -313,6 +339,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 				net_send_header(rcwt_header, sizeof(rcwt_header));
 			else
 			{
+				if (ensure_output_opened(out) != EXIT_OK)
+					return -1;
 				if (write(out->fh, rcwt_header, sizeof(rcwt_header)) < 0)
 				{
 					mprint("Unable to write rcwt header\n");
@@ -322,6 +350,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 
 			break;
 		case CCX_OF_RAW:
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			if (write(out->fh, BROADCAST_HEADER, sizeof(BROADCAST_HEADER)) < sizeof(BROADCAST_HEADER))
 			{
 				mprint("Unable to write Raw header\n");
@@ -331,6 +361,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 		case CCX_OF_SPUPNG:
 			if (write_bom(ctx, out) < 0)
 				return -1;
+			if (ensure_output_opened(out) != EXIT_OK)
+				return -1;
 			write_spumux_header(ctx, out);
 			break;
 		case CCX_OF_TRANSCRIPT: // No header. Fall thru
@@ -339,6 +371,8 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 			break;
 		case CCX_OF_SIMPLE_XML: // No header. Fall thru
 			if (write_bom(ctx, out) < 0)
+				return -1;
+			if (ensure_output_opened(out) != EXIT_OK)
 				return -1;
 			REQUEST_BUFFER_CAPACITY(ctx, strlen(simple_xml_header) * 3);
 			used = encode_line(ctx, ctx->buffer, (unsigned char *)simple_xml_header);
@@ -379,6 +413,8 @@ int write_cc_subtitle_as_simplexml(struct cc_subtitle *sub, struct encoder_ctx *
 			{
 				continue;
 			}
+			if (ensure_output_opened(context->out) != EXIT_OK)
+				break;
 			ret = write(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
 			if (ret < context->encoded_crlf_length)
 			{
@@ -411,6 +447,8 @@ void write_cc_line_as_simplexml(struct eia608_screen *data, struct encoder_ctx *
 	length = get_str_basic(context->subline, data->characters[line_number],
 			       context->trim_subs, CCX_ENC_ASCII, context->encoding, CCX_DECODER_608_SCREEN_WIDTH);
 
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return;
 	ret = write(context->out->fh, cap, strlen(cap));
 	ret = write(context->out->fh, context->subline, length);
 	if (ret < length)
@@ -447,11 +485,11 @@ int write_cc_bitmap_as_simplexml(struct cc_subtitle *sub, struct encoder_ctx *co
 }
 
 /**
- * @brief Function to add credits at end of subtitles File
+- @brief Function to add credits at end of subtitles File
  *
- * @param context encoder context in which you want to add credits at end
+- @param context encoder context in which you want to add credits at end
  *
- * @param out output context which usually keeps file handler
+- @param out output context which usually keeps file handler
  */
 static void try_to_add_end_credits(struct encoder_ctx *context, struct ccx_s_write *out, LLONG current_fts)
 {
@@ -821,7 +859,7 @@ static void finish_output(struct encoder_ctx *ctx, LLONG current_fts)
 }
 
 /**
- * @param current_fts used while calculating window for end credits
+- @param current_fts used while calculating window for end credits
  */
 void dinit_encoder(struct encoder_ctx **arg, LLONG current_fts)
 {
@@ -1021,6 +1059,8 @@ void set_encoder_rcwt_fileformat(struct encoder_ctx *ctx, short int format)
 
 static int write_newline(struct encoder_ctx *ctx, int lang)
 {
+	if (ctx->out[lang].fh < 0)
+		return 0;
 	return write(ctx->out[lang].fh, ctx->encoded_crlf, ctx->encoded_crlf_length);
 }
 
@@ -1111,6 +1151,11 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 					xds_write_transcript_line_prefix(context, out, data->start_time, data->end_time, data->cur_xds_packet_class);
 					if (data->xds_len > 0)
 					{
+						if (ensure_output_opened(out) != EXIT_OK)
+						{
+							freep(&data->xds_str);
+							continue;
+						}
 						ret = write(out->fh, data->xds_str, data->xds_len);
 						if (ret < data->xds_len)
 						{
@@ -1312,10 +1357,13 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 				net_send_header(sub->data, sub->nb_data);
 			else
 			{
-				ret = write(context->out->fh, sub->data, sub->nb_data);
-				if (ret < sub->nb_data)
+				if (ensure_output_opened(context->out) == EXIT_OK)
 				{
-					mprint("WARNING: Loss of data\n");
+					ret = write(context->out->fh, sub->data, sub->nb_data);
+					if (ret < sub->nb_data)
+					{
+						mprint("WARNING: Loss of data\n");
+					}
 				}
 			}
 			sub->nb_data = 0;
@@ -1366,7 +1414,7 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 
 	if (!sub->nb_data)
 		freep(&sub->data);
-	if (wrote_something && context->force_flush)
+	if (wrote_something && context->force_flush && context->out->fh >= 0)
 		fsync(context->out->fh); // Don't buffer
 	return wrote_something;
 }
@@ -1482,7 +1530,9 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 	if (enc_ctx->out->filename != NULL)
 	{ // Close and release the previous handle
 		free(enc_ctx->out->filename);
-		close(enc_ctx->out->fh);
+		if (enc_ctx->out->fh >= 0)
+			close(enc_ctx->out->fh);
+		enc_ctx->out->fh = -1;
 	}
 	const char *ext = get_file_extension(ctx->write_format);
 	char suffix[32];
@@ -1491,9 +1541,6 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 	if (basename != NULL)
 	{
 		enc_ctx->out->filename = create_outfilename(basename, suffix, ext);
-		// Like init_write(): with --append, add to an existing file instead of replacing it
-		int open_mode = enc_ctx->out->append_mode ? O_APPEND : O_TRUNC;
-		enc_ctx->out->fh = open(enc_ctx->out->filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
 		free(basename);
 	}
 
@@ -1505,9 +1552,9 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 }
 
 /**
- * Get or create the output file for a specific teletext page (issue #665)
- * Creates output files on-demand with suffix _pNNN (e.g., output_p891.srt)
- * Returns NULL if we're in stdout mode or if too many pages are being extracted
+- Get or create the output file for a specific teletext page (issue #665)
+- Creates output files on-demand with suffix _pNNN (e.g., output_p891.srt)
+- Returns NULL if we're in stdout mode or if too many pages are being extracted
  */
 struct ccx_s_write *get_teletext_output(struct encoder_ctx *ctx, uint16_t teletext_page)
 {
@@ -1583,19 +1630,10 @@ struct ccx_s_write *get_teletext_output(struct encoder_ctx *ctx, uint16_t telete
 		return ctx->out;
 	}
 
-	// Open the file
+	// Defer opening until first write; keep fh at -1
 	new_out->filename = filename;
-	// Like init_write(): with --append, add to an existing file instead of replacing it
+	new_out->fh = -1;
 	new_out->append_mode = ccx_options.enc_cfg.append_mode;
-	int open_mode = new_out->append_mode ? O_APPEND : O_TRUNC;
-	new_out->fh = open(filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
-	if (new_out->fh == -1)
-	{
-		mprint("Error: Failed to open output file %s: %s\n", filename, strerror(errno));
-		free(filename);
-		free(new_out);
-		return ctx->out;
-	}
 
 	mprint("Creating teletext output file: %s\n", filename);
 
@@ -1613,8 +1651,8 @@ struct ccx_s_write *get_teletext_output(struct encoder_ctx *ctx, uint16_t telete
 }
 
 /**
- * Get the SRT counter for a specific teletext page (issue #665)
- * Returns pointer to the counter, or NULL if page not found
+- Get the SRT counter for a specific teletext page (issue #665)
+- Returns pointer to the counter, or NULL if page not found
  */
 unsigned int *get_teletext_srt_counter(struct encoder_ctx *ctx, uint16_t teletext_page)
 {
@@ -1639,7 +1677,7 @@ unsigned int *get_teletext_srt_counter(struct encoder_ctx *ctx, uint16_t teletex
 }
 
 /**
- * Clean up all teletext output files (issue #665)
+- Clean up all teletext output files (issue #665)
  */
 void dinit_teletext_outputs(struct encoder_ctx *ctx)
 {

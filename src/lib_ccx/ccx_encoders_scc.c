@@ -957,6 +957,10 @@ static float get_scc_fps(int scc_framerate)
 
 void add_timestamp(const struct encoder_ctx *context, LLONG time, const bool disassemble)
 {
+	if (ensure_output_opened(context->out) != EXIT_OK)
+	{
+		return;
+	}
 	write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
 	if (!disassemble)
 		write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
@@ -976,14 +980,22 @@ void add_timestamp(const struct encoder_ctx *context, LLONG time, const bool dis
 }
 
 void clear_screen(const struct encoder_ctx *context, LLONG end_time, const unsigned char channel, const bool disassemble)
-{
+	{
+	if (ensure_output_opened(context->out) != EXIT_OK)
+	{
+		return;
+	}
 	add_timestamp(context, end_time, disassemble);
 	unsigned int bytes_written = 0;
 	write_control_code(context->out->fh, channel, EDM, disassemble, &bytes_written);
 }
 
 int write_cc_buffer_as_scenarist(const struct eia608_screen *data, struct encoder_ctx *context, const char disassemble)
-{
+	{
+	if (ensure_output_opened(context->out) != EXIT_OK)
+	{
+		return 0;
+	}
 	unsigned int bytes_written = 0;
 	enum font_bits current_font = FONT_REGULAR;
 	enum ccx_decoder_608_color_code current_color = COL_WHITE;
@@ -1149,9 +1161,12 @@ int write_cc_buffer_as_scenarist(const struct eia608_screen *data, struct encode
 
 	return 1;
 }
-
 int write_cc_buffer_as_ccd(const struct eia608_screen *data, struct encoder_ctx *context)
 {
+	if (ensure_output_opened(context->out) != EXIT_OK)
+	{
+		return 0;
+	}
 	if (!context->wrote_ccd_channel_header)
 	{
 		fdprintf(context->out->fh, "CHANNEL %d%s", data->channel, context->encoded_crlf);
@@ -1159,8 +1174,12 @@ int write_cc_buffer_as_ccd(const struct eia608_screen *data, struct encoder_ctx 
 	}
 	return write_cc_buffer_as_scenarist(data, context, true);
 }
-
 int write_cc_buffer_as_scc(const struct eia608_screen *data, struct encoder_ctx *context)
 {
+	if (ensure_output_opened(context->out) != EXIT_OK)
+	{
+		return 0;
+	}
+   
 	return write_cc_buffer_as_scenarist(data, context, false);
 }

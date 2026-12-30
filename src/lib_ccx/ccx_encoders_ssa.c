@@ -34,6 +34,9 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 	if (!string || !string[0])
 		return 0;
 
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return 0;
+
 	millis_to_time(ms_start, &h1, &m1, &s1, &ms1);
 	millis_to_time(ms_end - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
 
@@ -131,15 +134,18 @@ int write_cc_bitmap_as_ssa(struct cc_subtitle *sub, struct encoder_ctx *context)
 		}
 		if (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER))
 		{
-			millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
-			millis_to_time(sub->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
+			if (ensure_output_opened(context->out) == EXIT_OK)
+			{
+				millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
+				millis_to_time(sub->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
 
-			snprintf(timeline, sizeof(timeline), "Dialogue: 0,%02u:%02u:%02u.%01u,%02u:%02u:%02u.%02u,Default,,0000,0000,0000,,",
-				 h1, m1, s1, ms1 / 10, h2, m2, s2, ms2 / 10);
-			used = encode_line(context, context->buffer, (unsigned char *)timeline);
-			write_wrapped(context->out->fh, context->buffer, used);
-			write_wrapped(context->out->fh, str, len);
-			write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+				snprintf(timeline, sizeof(timeline), "Dialogue: 0,%02u:%02u:%02u.%01u,%02u:%02u:%02u.%02u,Default,,0000,0000,0000,,",
+					 h1, m1, s1, ms1 / 10, h2, m2, s2, ms2 / 10);
+				used = encode_line(context, context->buffer, (unsigned char *)timeline);
+				write_wrapped(context->out->fh, context->buffer, used);
+				write_wrapped(context->out->fh, str, len);
+				write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+			}
 		}
 		freep(&str);
 	}
@@ -217,6 +223,9 @@ int write_cc_buffer_as_ssa(struct eia608_screen *data, struct encoder_ctx *conte
 	if (first_row < 0)
 		return 0;
 
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return 0;
+
 	millis_to_time(data->start_time, &h1, &m1, &s1, &ms1);
 	millis_to_time(data->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
 	char timeline[128];
@@ -230,23 +239,23 @@ int write_cc_buffer_as_ssa(struct eia608_screen *data, struct encoder_ctx *conte
 	write_wrapped(context->out->fh, context->buffer, used);
 
 	/*
-	 * ASS precise positioning note:
-	 * We emit {\an7\pos(x,y)} using ASS script resolution coordinates.
-	 * PlayResX/PlayResY are explicitly declared in the SSA header (384x288),
-	 * which is the SSA/libass default resolution and ensures consistent
-	 * positioning across players.
+- ASS precise positioning note:
+- We emit {\an7\pos(x,y)} using ASS script resolution coordinates.
+- PlayResX/PlayResY are explicitly declared in the SSA header (384x288),
+- which is the SSA/libass default resolution and ensures consistent
+- positioning across players.
 	 *
-	 * Positioning is intentionally guarded to avoid regressions when
-	 * caption layout information is ambiguous.
+- Positioning is intentionally guarded to avoid regressions when
+- caption layout information is ambiguous.
 	 */
 
 	/* ---- ASS precise positioning ---- */
 
 	/*
-	 * Only apply ASS positioning when:
-	 * - At least one row is present
-	 * - And captions occupy a single logical region (1–2 adjacent rows)
-	 * Otherwise, fall back to legacy SSA positioning.
+- Only apply ASS positioning when:
+- - At least one row is present
+- - And captions occupy a single logical region (1–2 adjacent rows)
+- Otherwise, fall back to legacy SSA positioning.
 	 */
 
 	if ((last_row - first_row) <= 1)

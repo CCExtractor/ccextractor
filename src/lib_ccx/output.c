@@ -78,31 +78,47 @@ int init_write(struct ccx_s_write *wb, char *filename, int with_semaphore)
 
 	wb->with_semaphore = with_semaphore;
 	wb->append_mode = ccx_options.enc_cfg.append_mode;
-	if (!(wb->append_mode))
-		wb->fh = open(filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
-	else
-		wb->fh = open(filename, O_RDWR | O_CREAT | O_APPEND | O_BINARY, S_IREAD | S_IWRITE);
 	wb->renaming_extension = 0;
-	if (wb->fh == -1)
-	{
+	return EXIT_OK;
+}
+
+int ensure_output_opened(struct ccx_s_write *wb)
+{
+	if (wb == NULL || wb->filename == NULL)
 		return CCX_COMMON_EXIT_FILE_CREATION_FAILED;
-	}
-	if (with_semaphore)
+
+	if (wb->fh >= 0)
+		return EXIT_OK;
+
+	int open_mode = wb->append_mode ? O_APPEND : O_TRUNC;
+	wb->fh = open(wb->filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
+	if (wb->fh == -1)
+		return CCX_COMMON_EXIT_FILE_CREATION_FAILED;
+
+	if (wb->with_semaphore && wb->semaphore_filename == NULL)
 	{
 		// Format: "%s.sem" needs: filename + ".sem" + null = strlen + 5, allocate 6 for safety
-		size_t sem_filename_len = strlen(filename) + 6;
+		size_t sem_filename_len = strlen(wb->filename) + 6;
 		wb->semaphore_filename = (char *)malloc(sem_filename_len);
 		if (!wb->semaphore_filename)
+		{
+			close(wb->fh);
+			wb->fh = -1;
 			return EXIT_NOT_ENOUGH_MEMORY;
-		snprintf(wb->semaphore_filename, sem_filename_len, "%s.sem", filename);
+		}
+		snprintf(wb->semaphore_filename, sem_filename_len, "%s.sem", wb->filename);
 		int t = open(wb->semaphore_filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
 		if (t == -1)
 		{
 			close(wb->fh);
+			wb->fh = -1;
+			freep(&wb->semaphore_filename);
 			return CCX_COMMON_EXIT_FILE_CREATION_FAILED;
 		}
 		close(t);
 	}
+
+	wb->temporarily_closed = 0;
 	return EXIT_OK;
 }
 
@@ -142,9 +158,9 @@ void writeDVDraw(const unsigned char *data1, int length1,
 	static int waiting_for_field2 = 0; /* track if we're waiting for field 2 data */
 
 	/* printdata() is called separately for field 1 and field 2 data.
-	 * Field 1: data1 set, data2 NULL
-	 * Field 2: data1 NULL, data2 set
-	 * We need to combine them into the DVD raw format: ff [d1] fe [d2]
+- Field 1: data1 set, data2 NULL
+- Field 2: data1 NULL, data2 set
+- We need to combine them into the DVD raw format: ff [d1] fe [d2]
 	 */
 
 	/* If we have data1 only (field 1), write ff + data1 and wait for field 2 */
@@ -247,7 +263,7 @@ void printdata(struct lib_cc_decode *ctx, const unsigned char *data1, int length
 }
 
 /* Buffer data with the same FTS and write when a new FTS or data==NULL
- * is encountered */
+- is encountered */
 void writercwtdata(struct lib_cc_decode *ctx, const unsigned char *data, struct cc_subtitle *sub)
 {
 	static LLONG prevfts = -1;
