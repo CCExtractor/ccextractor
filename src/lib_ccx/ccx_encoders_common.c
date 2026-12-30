@@ -1055,6 +1055,9 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 				{
 					freep(&bitmap->data0);
 					freep(&bitmap->data1);
+#ifdef ENABLE_OCR
+					freep(&bitmap->ocr_text);
+#endif
 				}
 			}
 
@@ -1230,6 +1233,9 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 					{
 						freep(&bitmap_tmp->data0);
 						freep(&bitmap_tmp->data1);
+#ifdef ENABLE_OCR
+						freep(&bitmap_tmp->ocr_text);
+#endif
 					}
 				}
 				freep(&sub->data);
