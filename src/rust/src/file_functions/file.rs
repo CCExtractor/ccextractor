@@ -3,6 +3,7 @@ use crate::bindings::_get_osfhandle;
 use crate::bindings::{lib_ccx_ctx, print_file_report};
 use crate::demuxer::common_types::*;
 use crate::libccxr_exports::demuxer::copy_demuxer_from_c_to_rust;
+use crate::utils::option_to_cstring;
 use cfg_if::cfg_if;
 use lib_ccxr::activity::ActivityExt;
 use lib_ccxr::common::{DataSource, Options};
@@ -24,7 +25,7 @@ use std::{mem, ptr, slice};
 use crate::hlist::{is_decoder_processed_enough, list_empty};
 #[cfg(feature = "sanity_check")]
 use std::os::fd::IntoRawFd;
-use std::os::raw::{c_char, c_void};
+use std::os::raw::c_void;
 
 cfg_if! {
     if #[cfg(test)] {
@@ -424,18 +425,14 @@ pub unsafe fn buffered_read_opt(
                         FILEBUFFERSIZE - keep as usize,
                     ) as isize
                 } else {
+                    let udpsrc = option_to_cstring(&ccx_options.udpsrc);
+                    let udpaddr = option_to_cstring(&ccx_options.udpaddr);
                     net_udp_read(
                         ctx.infd,
                         ctx.filebuffer.add(keep as usize) as *mut c_void,
                         FILEBUFFERSIZE - keep as usize,
-                        ccx_options
-                            .udpsrc
-                            .as_deref()
-                            .map_or(ptr::null(), |s| s.as_ptr() as *const c_char),
-                        ccx_options
-                            .udpaddr
-                            .as_deref()
-                            .map_or(ptr::null(), |s| s.as_ptr() as *const c_char),
+                        udpsrc.as_deref().map_or(ptr::null(), |cs| cs.as_ptr()),
+                        udpaddr.as_deref().map_or(ptr::null(), |cs| cs.as_ptr()),
                     ) as isize
                 };
                 if terminate_asap != 0 {
