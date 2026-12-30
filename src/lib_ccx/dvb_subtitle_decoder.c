@@ -922,6 +922,12 @@ static int dvbsub_read_8bit_string(uint8_t *destbuf, int dbuf_len,
 		return -1;
 	}
 
+	// The end of string code is two zero bytes
+	if (*srcbuf < sbuf_end && **srcbuf == 0)
+	{
+		(*srcbuf)++;
+	}
+
 	return pixels_read;
 }
 
