@@ -109,7 +109,7 @@ impl dtvcc_window {
             dtvcc_pen_anchor_point::DTVCC_ANCHOR_POINT_TOP_CENTER => (
                 self.anchor_vertical,
                 self.anchor_vertical + self.row_count,
-                self.anchor_horizontal - self.col_count,
+                self.anchor_horizontal - self.col_count / 2,
                 self.anchor_horizontal + self.col_count / 2,
             ),
             dtvcc_pen_anchor_point::DTVCC_ANCHOR_POINT_TOP_RIGHT => (
@@ -621,12 +621,14 @@ mod test {
         );
         assert_eq!(window.get_dimensions().unwrap(), (10, 15, 20, 30));
 
-        // Case 2: Top-center anchor point
+        // Case 2: Top-center anchor point. The window is centred on the
+        // anchor column, so it is col_count wide like every other anchor,
+        // not col_count + col_count / 2.
         let window = create_window(
             dtvcc_pen_anchor_point::DTVCC_ANCHOR_POINT_TOP_CENTER as i32,
             pts,
         );
-        assert_eq!(window.get_dimensions().unwrap(), (10, 15, 10, 25));
+        assert_eq!(window.get_dimensions().unwrap(), (10, 15, 15, 25));
 
         // Case 3: Top-right anchor point
         let window = create_window(
