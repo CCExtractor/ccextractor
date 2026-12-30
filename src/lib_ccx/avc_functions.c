@@ -88,7 +88,9 @@ struct avc_ctx *init_avc(void)
 	return ctx;
 }
 
-// HEVC NAL unit types for SEI messages
+// HEVC NAL unit types for SEI messages and IDR boundaries
+#define HEVC_NAL_IDR_W_RADL 19
+#define HEVC_NAL_IDR_N_LP 20
 #define HEVC_NAL_PREFIX_SEI 39
 #define HEVC_NAL_SUFFIX_SEI 40
 #define HEVC_NAL_VPS 32
@@ -147,6 +149,17 @@ void do_NAL(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned
 			// SEI payload format is similar to H.264
 			sei_rbsp(dec_ctx->avc_ctx, payload_start, NAL_stop);
 		}
+		else if (dec_ctx->avc_ctx->got_seq_para && (nal_unit_type == HEVC_NAL_IDR_W_RADL || nal_unit_type == HEVC_NAL_IDR_N_LP))
+		{
+			// Flush buffered captions from the previous GOP before re-anchoring
+			// on the IDR frame so B-frames are reordered within each GOP.
+			if (dec_ctx->has_ccdata_buffered)
+			{
+				process_hdcc(enc_ctx, dec_ctx, sub);
+			}
+			dec_ctx->avc_ctx->currefpts = dec_ctx->timing->current_pts;
+			anchor_hdcc(dec_ctx, 0);
+		}
 	}
 	else
 	{
@@ -190,6 +203,49 @@ void do_NAL(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned
 
 	dvprint("END   NAL unit type: %d length %lld ref_idc: %d - Buffered captions after: %d\n",
 		nal_unit_type, (long long)(NAL_stop - NAL_start - nal_header_size), dec_ctx->avc_ctx->nal_ref_idc, !dec_ctx->avc_ctx->cc_buffer_saved);
+}
+
+// Flush accumulated HEVC SEI caption data using a PTS-based sequence number
+// so B-frames are reordered before decoding, matching the Rust HEVC path.
+void store_hevc_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
+{
+	if (dec_ctx->avc_ctx->cc_count == 0)
+	{
+		return;
+	}
+
+	if (dec_ctx->anchor_seq_number < 0)
+	{
+		dec_ctx->avc_ctx->currefpts = dec_ctx->timing->current_pts;
+		anchor_hdcc(dec_ctx, 0);
+	}
+
+	int current_index = 0;
+	if (current_fps > 0.0 && isfinite(current_fps))
+	{
+		double pts_diff = (double)dec_ctx->timing->current_pts - (double)dec_ctx->avc_ctx->currefpts;
+		double fps_factor = (double)MPEG_CLOCK_FREQ / current_fps;
+		double raw_index = roundportable(2.0 * pts_diff / fps_factor);
+		if (!isfinite(raw_index) || fabs(raw_index) >= MAXBFRAMES)
+		{
+			if (dec_ctx->has_ccdata_buffered)
+			{
+				process_hdcc(enc_ctx, dec_ctx, sub);
+			}
+			dec_ctx->avc_ctx->currefpts = dec_ctx->timing->current_pts;
+			anchor_hdcc(dec_ctx, 0);
+			current_index = 0;
+		}
+		else
+		{
+			current_index = (int)raw_index;
+		}
+	}
+
+	store_hdcc(enc_ctx, dec_ctx, dec_ctx->avc_ctx->cc_data, dec_ctx->avc_ctx->cc_count,
+		   current_index, dec_ctx->timing->fts_now, sub);
+	dec_ctx->avc_ctx->cc_buffer_saved = CCX_TRUE;
+	dec_ctx->avc_ctx->cc_count = 0;
 }
 
 // Process inbuf bytes in buffer holding and AVC (H.264) video stream.
