@@ -133,6 +133,10 @@ struct cap_info *get_best_sib_stream(struct cap_info *program)
 	if (info)
 		return info;
 
+	info = get_sib_stream_by_type(program, CCX_CODEC_ISDB_CC);
+	if (info)
+		return info;
+
 	info = get_sib_stream_by_type(program, CCX_CODEC_ATSC_CC);
 	if (info)
 		return info;
