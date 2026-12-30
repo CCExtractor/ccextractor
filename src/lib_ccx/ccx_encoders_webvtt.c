@@ -125,6 +125,12 @@ int write_stringz_as_webvtt(char *string, struct encoder_ctx *context, LLONG ms_
 	int written;
 	char timeline[128];
 
+	if (!string || !string[0])
+		return 0;
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return -1;
+
 	millis_to_time(ms_start, &h1, &m1, &s1, &ms1);
 	millis_to_time(ms_end - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
 
@@ -208,6 +214,9 @@ int write_stringz_as_webvtt(char *string, struct encoder_ctx *context, LLONG ms_
 void write_webvtt_header(struct encoder_ctx *context)
 {
 	if (context->wrote_webvtt_header) // Already done
+		return;
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
 		return;
 
 	if (ccx_options.timestamp_map && context->timing != NULL && context->timing->sync_pts2fts_set)
@@ -311,8 +320,6 @@ int write_cc_bitmap_as_webvtt(struct cc_subtitle *sub, struct encoder_ctx *conte
 	if (sub->nb_data == 0)
 		return 0;
 
-	write_webvtt_header(context);
-
 	if (sub->flags & SUB_EOD_MARKER)
 		context->prev_start = sub->start_time;
 
@@ -329,16 +336,20 @@ int write_cc_bitmap_as_webvtt(struct cc_subtitle *sub, struct encoder_ctx *conte
 
 		if (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER))
 		{
-			millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
-			millis_to_time(sub->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
-			context->srt_counter++;					// Not needed for WebVTT but let's keep it around for now
-			snprintf(timeline, sizeof(timeline), "%02u:%02u:%02u.%03u --> %02u:%02u:%02u.%03u%s",
-				 h1, m1, s1, ms1, h2, m2, s2, ms2, context->encoded_crlf);
-			used = encode_line(context, context->buffer, (unsigned char *)timeline);
-			write_wrapped(context->out->fh, context->buffer, used);
-			len = strlen(str);
-			write_wrapped(context->out->fh, str, len);
-			write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+			if (ensure_output_opened(context->out) == EXIT_OK)
+			{
+				write_webvtt_header(context);
+				millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
+				millis_to_time(sub->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
+				context->srt_counter++;					// Not needed for WebVTT but let's keep it around for now
+				snprintf(timeline, sizeof(timeline), "%02u:%02u:%02u.%03u --> %02u:%02u:%02u.%03u%s",
+					 h1, m1, s1, ms1, h2, m2, s2, ms2, context->encoded_crlf);
+				used = encode_line(context, context->buffer, (unsigned char *)timeline);
+				write_wrapped(context->out->fh, context->buffer, used);
+				len = strlen(str);
+				write_wrapped(context->out->fh, str, len);
+				write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+			}
 		}
 		freep(&str);
 	}
@@ -455,6 +466,31 @@ int write_cc_buffer_as_webvtt(struct eia608_screen *data, struct encoder_ctx *co
 	}
 	if (empty_buf) // Prevent writing empty screens. Not needed in .vtt
 		return 0;
+
+	int has_non_empty_row = 0;
+	for (int i = 0; i < 15; i++)
+	{
+		if (data->row_used[i])
+		{
+			if (!context->trim_subs)
+			{
+				has_non_empty_row = 1;
+				break;
+			}
+			int first = 0, last = COLUMNS;
+			find_limit_characters(data->characters[i], &first, &last, CCX_DECODER_608_SCREEN_WIDTH);
+			if (first != -1)
+			{
+				has_non_empty_row = 1;
+				break;
+			}
+		}
+	}
+	if (!has_non_empty_row)
+		return 0;
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return -1;
 
 	write_webvtt_header(context);
 

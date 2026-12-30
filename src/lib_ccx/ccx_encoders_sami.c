@@ -15,6 +15,12 @@ int write_stringz_as_sami(char *string, struct encoder_ctx *context, LLONG ms_st
 	unsigned char *el = NULL;
 	char str[1024];
 
+	if (!string || !string[0])
+		return 0;
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return -1;
+
 	snprintf(str, sizeof(str), "<SYNC start=%llu><P class=\"UNKNOWNCC\">\r\n", (unsigned long long)ms_start);
 	if (context->encoding != CCX_ENC_UNICODE)
 	{
@@ -128,6 +134,22 @@ int write_cc_bitmap_as_sami(struct cc_subtitle *sub, struct encoder_ctx *context
 
 	if (sub->data != NULL) // then we should write the sub
 	{
+		int has_text = 0;
+		for (int i = sub->nb_data - 1; i >= 0; i--)
+		{
+			if (rect[i].ocr_text && *(rect[i].ocr_text) &&
+			    (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER)))
+			{
+				has_text = 1;
+				break;
+			}
+		}
+		if (!has_text)
+			goto cleanup;
+
+		if (ensure_output_opened(context->out) != EXIT_OK)
+			goto cleanup;
+
 		snprintf(buf, context->capacity,
 			 "<SYNC start=%llu><P class=\"UNKNOWNCC\">\r\n", (unsigned long long)sub->start_time);
 		write_wrapped(context->out->fh, buf, strlen(buf));
@@ -150,12 +172,13 @@ int write_cc_bitmap_as_sami(struct cc_subtitle *sub, struct encoder_ctx *context
 		snprintf(buf, context->capacity, "</P></SYNC>\r\n");
 		write_wrapped(context->out->fh, buf, strlen(buf));
 	}
-	else // we write an empty subtitle to clear the old one
+	else if (context->out->fh >= 0) // only write clearing SYNC if output was already opened
 	{
 		snprintf(buf, context->capacity,
 			 "<SYNC start=%llu><P class=\"UNKNOWNCC\">&nbsp;</P></SYNC>\r\n\r\n", (unsigned long long)sub->start_time);
 		write_wrapped(context->out->fh, buf, strlen(buf));
 	}
+cleanup:
 #endif
 
 	sub->nb_data = 0;
@@ -194,6 +217,21 @@ int write_cc_buffer_as_sami(struct eia608_screen *data, struct encoder_ctx *cont
 	int used;
 	int wrote_something = 0;
 	char str[1024];
+
+	int has_rows = 0;
+	for (int i = 0; i < 15; i++)
+	{
+		if (data->row_used[i])
+		{
+			has_rows = 1;
+			break;
+		}
+	}
+	if (!has_rows)
+		return 0;
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return 0;
 
 	snprintf(str, sizeof(str), "<SYNC start=%llu><P class=\"UNKNOWNCC\">\r\n",
 		 (unsigned long long)data->start_time);

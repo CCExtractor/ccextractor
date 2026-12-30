@@ -16,7 +16,7 @@ static int write_stringz_as_srt_to_output(char *string, struct encoder_ctx *cont
 	unsigned h2, m2, s2, ms2;
 	char timeline[128];
 
-	if (!string || !string[0])
+	if (!string || !string[0] || out_fh < 0)
 		return 0;
 
 	millis_to_time(ms_start, &h1, &m1, &s1, &ms1);
@@ -90,6 +90,10 @@ static int write_stringz_as_srt_to_output(char *string, struct encoder_ctx *cont
    if there is any */
 int write_stringz_as_srt(char *string, struct encoder_ctx *context, LLONG ms_start, LLONG ms_end)
 {
+	if (!string || !string[0])
+		return 0;
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return 0;
 	return write_stringz_as_srt_to_output(string, context, ms_start, ms_end,
 					      context->out->fh, &context->srt_counter);
 }
@@ -125,21 +129,24 @@ int write_cc_bitmap_as_srt(struct cc_subtitle *sub, struct encoder_ctx *context)
 		{
 			if (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER))
 			{
-				millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
-				millis_to_time(sub->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
-				context->srt_counter++;
-				snprintf(timeline, sizeof(timeline), "%u", context->srt_counter);
-				used = encode_line(context, context->buffer, (unsigned char *)timeline);
-				write_wrapped(context->out->fh, context->buffer, used);
-				write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
-				snprintf(timeline, sizeof(timeline), "%02u:%02u:%02u,%03u --> %02u:%02u:%02u,%03u",
-					 h1, m1, s1, ms1, h2, m2, s2, ms2);
-				used = encode_line(context, context->buffer, (unsigned char *)timeline);
-				write_wrapped(context->out->fh, context->buffer, used);
-				write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
-				len = strlen(str);
-				write_wrapped(context->out->fh, str, len);
-				write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+				if (ensure_output_opened(context->out) == EXIT_OK)
+				{
+					millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
+					millis_to_time(sub->end_time - 1, &h2, &m2, &s2, &ms2); // -1 To prevent overlapping with next line.
+					context->srt_counter++;
+					snprintf(timeline, sizeof(timeline), "%u", context->srt_counter);
+					used = encode_line(context, context->buffer, (unsigned char *)timeline);
+					write_wrapped(context->out->fh, context->buffer, used);
+					write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+					snprintf(timeline, sizeof(timeline), "%02u:%02u:%02u,%03u --> %02u:%02u:%02u,%03u",
+						 h1, m1, s1, ms1, h2, m2, s2, ms2);
+					used = encode_line(context, context->buffer, (unsigned char *)timeline);
+					write_wrapped(context->out->fh, context->buffer, used);
+					write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+					len = strlen(str);
+					write_wrapped(context->out->fh, str, len);
+					write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+				}
 			}
 			freep(&str);
 		}
@@ -173,8 +180,11 @@ int write_cc_subtitle_as_srt(struct cc_subtitle *sub, struct encoder_ctx *contex
 			unsigned int *counter = get_teletext_srt_counter(context, sub->teletext_page);
 			if (out && counter)
 			{
-				ret = write_stringz_as_srt_to_output(sub->data, context, sub->start_time, sub->end_time,
-								     out->fh, counter);
+				if (sub->data && ((char *)sub->data)[0] && ensure_output_opened(out) == EXIT_OK)
+				{
+					ret = write_stringz_as_srt_to_output(sub->data, context, sub->start_time, sub->end_time,
+									     out->fh, counter);
+				}
 			}
 			else
 			{
@@ -217,6 +227,9 @@ int write_cc_buffer_as_srt(struct eia608_screen *data, struct encoder_ctx *conte
 		}
 	}
 	if (empty_buf) // Prevent writing empty screens. Not needed in .srt
+		return 0;
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
 		return 0;
 
 	millis_to_time(data->start_time, &h1, &m1, &s1, &ms1);

@@ -100,6 +100,9 @@ boolean mcc_encode_cc_data(struct encoder_ctx *enc_ctx, struct lib_cc_decode *de
 	ASSERT(enc_ctx);
 	ASSERT(dec_ctx);
 
+	if (cc_count > 0 && enc_ctx->out->filename != NULL)
+		ensure_output_opened(enc_ctx->out);
+
 	// No file is opened when only CEA-708 services are extracted (-svc).
 	// Still record that caption data was seen, as writing it would.
 	if (enc_ctx->out->fh == -1)

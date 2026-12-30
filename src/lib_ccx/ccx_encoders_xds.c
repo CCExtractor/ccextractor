@@ -18,7 +18,9 @@ void xds_write_transcript_line_prefix(struct encoder_ctx *context, struct ccx_s_
 {
 	unsigned h1, m1, s1, ms1;
 	unsigned h2, m2, s2, ms2;
-	if (!wb || wb->fh == -1)
+	if (!wb)
+		return;
+	if (ensure_output_opened(wb) != EXIT_OK)
 		return;
 
 	if (start_time == -1)

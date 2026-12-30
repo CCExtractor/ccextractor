@@ -62,6 +62,10 @@ struct spupng_t *spunpg_init(struct ccx_s_write *out)
 		spupng_init_font();
 	}
 
+	if (ensure_output_opened(out) != EXIT_OK)
+		ccx_common_logging.fatal_ftn(CCX_COMMON_EXIT_FILE_CREATION_FAILED, "Cannot open %s: %s\n",
+					     out->filename, strerror(errno));
+
 	if ((sp->fpxml = fdopen(out->fh, "w")) == NULL)
 	{
 		ccx_common_logging.fatal_ftn(CCX_COMMON_EXIT_FILE_CREATION_FAILED, "Cannot open %s: %s\n",

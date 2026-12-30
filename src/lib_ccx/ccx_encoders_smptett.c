@@ -48,6 +48,13 @@ void write_stringz_as_smptett(char *string, struct encoder_ctx *context, LLONG m
 	int pos_w = 0;
 	char str[1024];
 
+	if (ensure_output_opened(context->out) != EXIT_OK)
+	{
+		free(el);
+		free(unescaped);
+		return;
+	}
+
 	millis_to_time(ms_start, &h1, &m1, &s1, &ms1);
 	millis_to_time(ms_end - 1, &h2, &m2, &s2, &ms2);
 
@@ -118,6 +125,18 @@ int write_cc_bitmap_as_smptett(struct cc_subtitle *sub, struct encoder_ctx *cont
 
 	if (sub->flags & SUB_EOD_MARKER)
 		context->prev_start = sub->start_time;
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
+	{
+		for (i = 0, rect = sub->data; i < sub->nb_data; i++, rect++)
+		{
+			freep(&rect->data0);
+			freep(&rect->data1);
+		}
+		sub->nb_data = 0;
+		freep(&sub->data);
+		return -1;
+	}
 
 	for (i = sub->nb_data - 1; i >= 0; i--)
 	{
@@ -193,6 +212,9 @@ int write_cc_buffer_as_smptett(struct eia608_screen *data, struct encoder_ctx *c
 	unsigned h2, m2, s2, ms2;
 	int wrote_something = 0;
 	char str[1024];
+
+	if (ensure_output_opened(context->out) != EXIT_OK)
+		return 0;
 
 	millis_to_time(data->start_time, &h1, &m1, &s1, &ms1);
 	millis_to_time(data->end_time - 1, &h2, &m2, &s2, &ms2);
