@@ -2,6 +2,7 @@
 #include "ccx_common_common.h"
 #include "lib_ccx.h"
 #include "dvb_subtitle_decoder.h"
+#include "ccx_decoders_isdb.h"
 
 /**
 	We need stream info from PMT table when any of the following Condition meets:
@@ -361,6 +362,8 @@ void dinit_cap(struct ccx_demuxer *ctx)
 				dvbsub_close_decoder(&iter->codec_private_data);
 			else if (iter->codec == CCX_CODEC_TELETEXT)
 				telxcc_close(&iter->codec_private_data, NULL);
+			else if (iter->codec == CCX_CODEC_ISDB_CC)
+				delete_isdb_decoder(&iter->codec_private_data);
 			else
 				free(iter->codec_private_data);
 
