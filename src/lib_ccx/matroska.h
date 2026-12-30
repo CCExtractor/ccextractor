@@ -65,6 +65,7 @@
 #define MATROSKA_SEGMENT_INFO_SEGMENT_FAMILY 0x4444
 #define MATROSKA_SEGMENT_INFO_CHAPTER_TRANSLATE 0x6924
 #define MATROSKA_SEGMENT_INFO_TIMECODE_SCALE 0x2AD7B1
+#define MATROSKA_DEFAULT_TIMECODE_SCALE 1000000ULL
 #define MATROSKA_SEGMENT_INFO_DURATION 0x4489
 #define MATROSKA_SEGMENT_INFO_DATE_UTC 0x4461
 #define MATROSKA_SEGMENT_INFO_TITLE 0x7BA9
@@ -217,6 +218,7 @@ struct matroska_sub_sentence
 {
 	char *text;
 	ULLONG text_size;
+	ULLONG start_ticks;
 	ULLONG time_start;
 	ULLONG time_end;
 	struct block_addition *blockaddition;
@@ -257,6 +259,7 @@ struct matroska_ctx
 	int sentence_count;
 	char *filename;
 	ULLONG current_second;
+	ULLONG timecode_scale;
 	FILE *file;
 };
 
@@ -276,7 +279,7 @@ char *read_vint_block_string(FILE *file);
 void read_vint_block_skip(FILE *file);
 
 void parse_ebml(FILE *file);
-void parse_segment_info(FILE *file);
+void parse_segment_info(struct matroska_ctx *mkv_ctx);
 struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct matroska_ctx *mkv_ctx, ULLONG cluster_timecode);
 void parse_segment_cluster_block_group(struct matroska_ctx *mkv_ctx, ULLONG cluster_timecode);
 void parse_segment_cluster(struct matroska_ctx *mkv_ctx);
