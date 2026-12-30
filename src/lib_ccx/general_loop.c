@@ -1100,11 +1100,9 @@ void segment_output_file(struct lib_ccx_ctx *ctx, struct lib_cc_decode *dec_ctx)
 	if (!t && ctx->demux_ctx->global_timestamp_inited)
 		t = ctx->demux_ctx->global_timestamp - ctx->demux_ctx->min_global_timestamp;
 
-#if SEGMENT_BY_FILE_TIME
+	// Segment by the time in the input, not by the wall clock, so the
+	// segments don't depend on how fast the input is read
 	cur_sec = t / 1000;
-#else
-	cur_sec = time(NULL);
-#endif
 
 	if (ctx->system_start_time == -1)
 		ctx->system_start_time = cur_sec;
@@ -1114,9 +1112,20 @@ void segment_output_file(struct lib_ccx_ctx *ctx, struct lib_cc_decode *dec_ctx)
 	if (ctx->out_interval < 1)
 		return;
 
+	// stdout and a network connection are one stream, there is nothing to split
+	if (ccx_options.enc_cfg.cc_to_stdout || ccx_options.enc_cfg.send_to_srv)
+	{
+		return;
+	}
+
 	if (cur_sec / ctx->out_interval > ctx->segment_counter)
 	{
 		enc_ctx = get_encoder_by_pn(ctx, dec_ctx->program_number);
+		if (!enc_ctx) // Report mode and null output have no encoder
+		{
+			return;
+		}
+
 		// segment_now = 1;
 		if (!ctx->segment_on_key_frames_only ||
 		    dec_ctx->picture_coding_type == CCX_FRAME_TYPE_I_FRAME) // Segment only when an I-Frame is found
