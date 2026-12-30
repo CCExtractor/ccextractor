@@ -1176,7 +1176,7 @@ void EPG_ATSC_decode_EIT(struct lib_ccx_ctx *ctx, uint8_t *payload_start, uint32
 
 		title_length = offset[9];
 		// XXX cant decode data more then size of payload
-		CHECK_OFFSET(11 + title_length);
+		CHECK_OFFSET(12 + title_length);
 
 		EPG_ATSC_decode_multiple_string(&offset[10], title_length, &event);
 
@@ -1184,15 +1184,18 @@ void EPG_ATSC_decode_EIT(struct lib_ccx_ctx *ctx, uint8_t *payload_start, uint32
 
 		// PARSE DESCRIPTORS TO EXTRACT DESCRIPTION (if present in EIT)
 		uint8_t *desc_start = &offset[12 + title_length];
+		size_t desc_remaining = (size_t)(payload_start + size - desc_start);
+		if (descriptors_loop_length > desc_remaining)
+			descriptors_loop_length = (uint16_t)desc_remaining;
 		uint8_t *desc_end = desc_start + descriptors_loop_length;
 		uint8_t *desc_ptr = desc_start;
 
-		while (desc_ptr + 2 <= desc_end && desc_ptr < payload_start + size)
+		while (desc_end - desc_ptr >= 2)
 		{
 			uint8_t descriptor_tag = desc_ptr[0];
 			uint8_t descriptor_length = desc_ptr[1];
 
-			if (desc_ptr + 2 + descriptor_length > desc_end)
+			if (descriptor_length > (size_t)(desc_end - desc_ptr - 2))
 				break;
 
 			// Extended Text Descriptor (0xA0) contains additional text
@@ -1561,9 +1564,16 @@ void EPG_handle_output(struct lib_ccx_ctx *ctx)
 // determine table type and call the correct function to handle it
 void EPG_parse_table(struct lib_ccx_ctx *ctx, uint8_t *b, uint32_t size)
 {
-	uint8_t pointer_field = b[0];
+	uint8_t pointer_field;
 	uint8_t *payload_start;
 	uint8_t table_id;
+
+	if (!b || size < 2)
+		return;
+
+	pointer_field = b[0];
+	if ((uint32_t)pointer_field + 1 >= size)
+		return;
 
 	payload_start = &b[pointer_field + 1];
 	table_id = payload_start[0];
@@ -1613,9 +1623,14 @@ void parse_EPG_packet(struct lib_ccx_ctx *ctx)
 	unsigned adaptation_field_length = 0;
 	int buffer_map = 0xfff;
 
+	if (!(adaptation_field_control & 1))
+		return;
+
 	if (adaptation_field_control & 2)
 	{
 		adaptation_field_length = tspacket[4];
+		if (adaptation_field_length + 1 >= payload_length)
+			return;
 		payload_start = payload_start + adaptation_field_length + 1;
 		payload_length = tspacket + 188 - payload_start;
 	}
