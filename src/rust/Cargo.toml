@@ -21,6 +21,7 @@ strum_macros = "0.25.3"
 time = "0.3.47"
 cfg-if = "1.0.0"
 num-integer = "0.1.46"
+libc = "0.2"
 lib_ccxr = { path = "lib_ccxr" }
 url = "2.5.4"
 serial_test = "3.2.0"
