@@ -25,9 +25,6 @@ fn main() {
         #[cfg(feature = "enable_ffmpeg")]
         "init_ffmpeg",
         "net_send_header", // shall be removed after NET
-        "process_hdcc",
-        "anchor_hdcc",
-        "store_hdcc",
         "do_cb",
         "decode_vbi",
         "write_spumux_footer",
@@ -72,6 +69,7 @@ fn main() {
         "ccx_boundary_time",
         "gop_time_code",
         "ccx_common_timing_settings_t",
+        "ccx_common_timing_ctx",
         "ccx_s_options",
         "ccx_s_teletext_config",
         "ccx_output_date_format",

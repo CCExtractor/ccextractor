@@ -8,6 +8,38 @@
 // #define SORTBUF (2*MAXBFRAMES+1) - from lib_ccx.h
 // B-Frames can be (temporally) before or after the anchor
 
+// The reordering logic lives in src/rust/src/sequencing.rs. These four
+// functions keep their original names and C ABI so no caller has to change;
+// they only forward to the Rust implementation.
+#ifndef DISABLE_RUST
+extern void ccxr_init_hdcc(struct lib_cc_decode *ctx);
+extern void ccxr_store_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned char *cc_data, int cc_count, int sequence_number, LLONG current_fts_now, struct cc_subtitle *sub);
+extern void ccxr_anchor_hdcc(struct lib_cc_decode *ctx, int seq);
+extern void ccxr_process_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub);
+
+void init_hdcc(struct lib_cc_decode *ctx)
+{
+	ccxr_init_hdcc(ctx);
+}
+
+// Buffer caption blocks for later sorting/flushing.
+void store_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, unsigned char *cc_data, int cc_count, int sequence_number, LLONG current_fts_now, struct cc_subtitle *sub)
+{
+	ccxr_store_hdcc(enc_ctx, dec_ctx, cc_data, cc_count, sequence_number, current_fts_now, sub);
+}
+
+// Set a new anchor frame that new B-frames refer to.
+void anchor_hdcc(struct lib_cc_decode *ctx, int seq)
+{
+	ccxr_anchor_hdcc(ctx, seq);
+}
+
+// Sort/flash caption block buffer
+void process_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, struct cc_subtitle *sub)
+{
+	ccxr_process_hdcc(enc_ctx, dec_ctx, sub);
+}
+#else
 void init_hdcc(struct lib_cc_decode *ctx)
 {
 	for (int j = 0; j < SORTBUF; j++)
@@ -150,3 +182,4 @@ void process_hdcc(struct encoder_ctx *enc_ctx, struct lib_cc_decode *dec_ctx, st
 	// Now that we are done, clean up.
 	init_hdcc(dec_ctx);
 }
+#endif
