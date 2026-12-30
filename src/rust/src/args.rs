@@ -2,6 +2,17 @@ use clap::{Parser, ValueEnum};
 use lib_ccxr::time::units::Timestamp;
 use strum_macros::Display;
 
+/// Release version string sourced from `VERSION` in `src/lib_ccx/lib_ccx.h`.
+pub(crate) const CCEXTRACTOR_VERSION: &str = {
+    let Ok(version) = std::ffi::CStr::from_bytes_with_nul(crate::bindings::VERSION) else {
+        panic!("VERSION must be a NUL-terminated C string");
+    };
+    let Ok(version) = version.to_str() else {
+        panic!("VERSION must be valid UTF-8");
+    };
+    version
+};
+
 const FILE_NAME_RELATED_OPTIONS: &str = "File name related options";
 const OUTPUT_FILE_SEGMENTATION: &str = "Output File Segmentation";
 const NETWORK_SUPPORT: &str = "Network support";
@@ -29,7 +40,7 @@ const BURNEDIN_SUBTITLE_EXTRACTION: &str = "Burned-in subtitle extraction";
 #[derive(Debug, Parser)]
 #[command(name = "CCExtractor")]
 #[command(author = "Carlos Fernandez Sanz, Volker Quetschke.")]
-#[command(version = "0.96.5")]
+#[command(version = CCEXTRACTOR_VERSION)]
 #[command(about = "Teletext portions taken from Petr Kutalek's telxcc
 --------------------------------------------------------------------------
 Originally based on McPoodle's tools. Check his page for lots of information
@@ -1124,4 +1135,40 @@ pub(crate) fn split_sendto_address(value: &str) -> Result<(String, Option<u16>),
 /// clap value parser for --sendto: validates the address, keeps the text.
 fn parse_sendto(value: &str) -> Result<String, String> {
     split_sendto_address(value).map(|_| value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn test_cli_version_matches_c_header_binding() {
+        let header = include_str!("../../lib_ccx/lib_ccx.h");
+        let header_version = header
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("#define VERSION \"")
+                    .and_then(|rest| rest.strip_suffix('"'))
+            })
+            .expect("lib_ccx.h must define VERSION");
+
+        let bound_version = std::ffi::CStr::from_bytes_with_nul(crate::bindings::VERSION)
+            .expect("bindings::VERSION must be NUL-terminated")
+            .to_str()
+            .expect("bindings::VERSION must be UTF-8");
+
+        assert_eq!(bound_version, header_version);
+        assert_eq!(CCEXTRACTOR_VERSION, header_version);
+        assert_eq!(Args::command().get_version(), Some(header_version));
+
+        let help = Args::command().render_help().to_string();
+        let first_line = help.lines().next().unwrap_or("");
+        assert!(
+            first_line.starts_with(&format!("CCExtractor {}, ", header_version)),
+            "unexpected help header: {}",
+            first_line
+        );
+    }
 }
