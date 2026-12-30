@@ -42,6 +42,7 @@ int add_word(struct word_list *list, const char *word);
 
 int add_builtin_words(const char *builtin[], struct word_list *list);
 void correct_spelling_and_censor_words(struct encoder_ctx *context, unsigned char *line, unsigned int length);
+void censor_text_subtitle(struct encoder_ctx *context, char *text);
 
 char *escape_plain_text(const char *s);
 unsigned encode_line(struct encoder_ctx *ctx, unsigned char *buffer, unsigned char *text);
