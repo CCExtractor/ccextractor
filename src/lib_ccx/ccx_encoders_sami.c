@@ -44,13 +44,18 @@ int write_stringz_as_sami(char *string, struct encoder_ctx *context, LLONG ms_st
 
 	int pos_r = 0;
 	int pos_w = 0;
-	// Scan for \n in the string and replace it with a 0
+	// Replace each line break, real or written as \n, with a 0
 	while (pos_r < len)
 	{
 		if (pos_r < len - 1 && string[pos_r] == '\\' && string[pos_r + 1] == 'n')
 		{
 			unescaped[pos_w] = 0;
 			pos_r += 2;
+		}
+		else if (string[pos_r] == '\r' || string[pos_r] == '\n')
+		{
+			unescaped[pos_w] = 0;
+			pos_r += strncmp(string + pos_r, "\r\n", 2) == 0 ? 2 : 1;
 		}
 		else
 		{
@@ -123,7 +128,6 @@ int write_cc_bitmap_as_sami(struct cc_subtitle *sub, struct encoder_ctx *context
 	if (sub->flags & SUB_EOD_MARKER)
 		context->prev_start = sub->start_time;
 
-	char *token = NULL;
 	char *buf = (char *)context->buffer;
 
 	if (sub->data != NULL) // then we should write the sub
@@ -137,13 +141,18 @@ int write_cc_bitmap_as_sami(struct cc_subtitle *sub, struct encoder_ctx *context
 			{
 				if (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER))
 				{
-					token = strtok(rect[i].ocr_text, "\r\n");
-					snprintf(buf, context->capacity, "%s", token);
-					token = strtok(NULL, "\r\n");
-					write_wrapped(context->out->fh, buf, strlen(buf));
-					if (i != 0)
-						write_wrapped(context->out->fh, context->encoded_br, context->encoded_br_length);
-					write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+					char *line = strtok(rect[i].ocr_text, "\r\n");
+					while (line)
+					{
+						char *next_line = strtok(NULL, "\r\n");
+						write_wrapped(context->out->fh, line, strlen(line));
+						if (next_line || i != 0)
+						{
+							write_wrapped(context->out->fh, context->encoded_br, context->encoded_br_length);
+						}
+						write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+						line = next_line;
+					}
 				}
 			}
 		}

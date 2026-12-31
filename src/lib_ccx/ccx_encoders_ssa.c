@@ -24,6 +24,28 @@ static void ass_position_from_row_col(
 	*out_x = (int)(left + col * col_step + 0.5);
 }
 
+#ifdef ENABLE_OCR
+// A Dialogue event is a single line, so every line break in the text is written as "\N"
+static void write_ssa_lines(struct encoder_ctx *context, const char *text)
+{
+	while (*text)
+	{
+		size_t length = strcspn(text, "\r\n");
+		if (length > 0)
+		{
+			write_wrapped(context->out->fh, text, length);
+		}
+		text += length;
+
+		if (*text)
+		{
+			write_wrapped(context->out->fh, "\\N", 2);
+			text += strncmp(text, "\r\n", 2) == 0 ? 2 : 1;
+		}
+	}
+}
+#endif
+
 int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_start, LLONG ms_end)
 {
 	int used;
@@ -56,13 +78,18 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 	}
 	int pos_r = 0;
 	int pos_w = 0;
-	// Scan for \n in the string and replace it with a 0
+	// Replace each line break, real or written as \n, with a 0
 	while (pos_r < len)
 	{
 		if (pos_r < len - 1 && string[pos_r] == '\\' && string[pos_r + 1] == 'n')
 		{
 			unescaped[pos_w] = 0;
 			pos_r += 2;
+		}
+		else if (string[pos_r] == '\r' || string[pos_r] == '\n')
+		{
+			unescaped[pos_w] = 0;
+			pos_r += strncmp(string + pos_r, "\r\n", 2) == 0 ? 2 : 1;
 		}
 		else
 		{
@@ -83,7 +110,8 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 			dbg_print(CCX_DMT_DECODER_608, "%s\n", context->subline);
 		}
 		write_wrapped(context->out->fh, el, u);
-		write_wrapped(context->out->fh, "\\N", 2);
+		used = encode_line(context, context->buffer, (unsigned char *)"\\N");
+		write_wrapped(context->out->fh, context->buffer, used);
 		begin += strlen((const char *)begin) + 1;
 	}
 
@@ -104,7 +132,6 @@ int write_cc_bitmap_as_ssa(struct cc_subtitle *sub, struct encoder_ctx *context)
 	unsigned h1, m1, s1, ms1;
 	unsigned h2, m2, s2, ms2;
 	char timeline[128];
-	int len = 0;
 	int used;
 	int i = 0;
 	char *str;
@@ -118,17 +145,6 @@ int write_cc_bitmap_as_ssa(struct cc_subtitle *sub, struct encoder_ctx *context)
 	str = paraof_ocrtext(sub, context);
 	if (str)
 	{
-		// SSA format - change "\r\n" to "\N"
-		len = strlen(str);
-		for (int i = 0; i < len - 1; i++)
-		{
-			if (str[i] == '\r' && str[i + 1] == '\n')
-			{
-				str[i] = '\\';
-				str[i + 1] = 'N';
-				i++;
-			}
-		}
 		if (context->prev_start != -1 || !(sub->flags & SUB_EOD_MARKER))
 		{
 			millis_to_time(sub->start_time, &h1, &m1, &s1, &ms1);
@@ -138,7 +154,7 @@ int write_cc_bitmap_as_ssa(struct cc_subtitle *sub, struct encoder_ctx *context)
 				 h1, m1, s1, ms1 / 10, h2, m2, s2, ms2 / 10);
 			used = encode_line(context, context->buffer, (unsigned char *)timeline);
 			write_wrapped(context->out->fh, context->buffer, used);
-			write_wrapped(context->out->fh, str, len);
+			write_ssa_lines(context, str);
 			write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
 		}
 		freep(&str);
