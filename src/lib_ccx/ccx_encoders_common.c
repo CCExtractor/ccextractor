@@ -1431,6 +1431,7 @@ unsigned int get_line_encoded(struct encoder_ctx *ctx, unsigned char *buffer, in
 			case CCX_ENC_UNICODE:
 				get_char_in_unicode(buffer, line[i]);
 				bytes = 2;
+				break;
 			case CCX_ENC_ASCII:
 				*buffer = line[i];
 				bytes = 1;
@@ -1445,10 +1446,10 @@ unsigned int get_color_encoded(struct encoder_ctx *ctx, unsigned char *buffer, i
 	unsigned char *orig = buffer; // Keep for debugging
 	for (int i = 0; i < 32; i++)
 	{
-		if (data->colors[line_num][i] < 10)
-			*buffer++ = data->colors[line_num][i] + '0';
-		else
-			*buffer++ = 'E';
+		unsigned char c = data->colors[line_num][i] < 10 ? data->colors[line_num][i] + '0' : 'E';
+		*buffer++ = c;
+		if (ctx->encoding == CCX_ENC_UNICODE)
+			*buffer++ = 0;
 	}
 	return (unsigned)(buffer - orig); // Return length
 }
@@ -1457,16 +1458,20 @@ unsigned int get_font_encoded(struct encoder_ctx *ctx, unsigned char *buffer, in
 	unsigned char *orig = buffer; // Keep for debugging
 	for (int i = 0; i < 32; i++)
 	{
+		unsigned char c;
 		if (data->fonts[line_num][i] == FONT_REGULAR)
-			*buffer++ = 'R';
+			c = 'R';
 		else if (data->fonts[line_num][i] == FONT_UNDERLINED_ITALICS)
-			*buffer++ = 'B';
+			c = 'B';
 		else if (data->fonts[line_num][i] == FONT_UNDERLINED)
-			*buffer++ = 'U';
+			c = 'U';
 		else if (data->fonts[line_num][i] == FONT_ITALICS)
-			*buffer++ = 'I';
+			c = 'I';
 		else
-			*buffer++ = 'E';
+			c = 'E';
+		*buffer++ = c;
+		if (ctx->encoding == CCX_ENC_UNICODE)
+			*buffer++ = 0;
 	}
 	return (unsigned)(buffer - orig); // Return length
 }
