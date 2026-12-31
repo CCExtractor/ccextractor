@@ -854,7 +854,8 @@ static int process_tx3g(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx,
 	memcpy(dec_sub->data, data, atom_length);
 	*((char *)dec_sub->data + atom_length) = '\0';
 
-	if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT)
+	if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT ||
+	    ccx_options.write_format == CCX_OF_SIMPLE_XML)
 	{
 		char *escaped = escape_plain_text((char *)dec_sub->data);
 		if (!escaped)

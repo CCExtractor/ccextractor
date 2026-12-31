@@ -358,34 +358,51 @@ static int write_subtitle_file_header(struct encoder_ctx *ctx, struct ccx_s_writ
 	return 0;
 }
 
+static void write_simplexml_caption(struct encoder_ctx *context, const unsigned char *text, int length)
+{
+	static const char open_tag[] = "<caption>";
+	static const char close_tag[] = "</caption>";
+	int fh = context->out->fh;
+
+	if (write(fh, open_tag, strlen(open_tag)) < (int)strlen(open_tag) ||
+	    write(fh, text, length) < length ||
+	    write(fh, close_tag, strlen(close_tag)) < (int)strlen(close_tag) ||
+	    write(fh, context->encoded_crlf, context->encoded_crlf_length) < context->encoded_crlf_length)
+	{
+		mprint("Warning:Loss of data\n");
+	}
+}
+
+// Teletext, ISDB and MP4 text is already escaped for XML when it gets here
 int write_cc_subtitle_as_simplexml(struct cc_subtitle *sub, struct encoder_ctx *context)
 {
-	int length;
-	int ret = 0;
-	char *str;
+	int wrote_something = 0;
 	char *save_str;
 	struct cc_subtitle *osub = sub;
 	struct cc_subtitle *lsub = sub;
 
 	while (sub)
 	{
-		str = sub->data;
-
-		str = strtok_r(str, "\r\n", &save_str);
-		do
+		// A line can be longer than context->subline. No encoding needs more than 4 bytes for a character.
+		size_t text_length = sub->data ? strlen(sub->data) : 0;
+		unsigned char *encoded = malloc(text_length * 4 + 1);
+		if (!encoded)
 		{
-			length = get_str_basic(context->subline, (unsigned char *)str, context->trim_subs, sub->enc_type, context->encoding, strlen(str));
-			if (length <= 0)
-			{
-				continue;
-			}
-			ret = write(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
-			if (ret < context->encoded_crlf_length)
-			{
-				mprint("Warning:Loss of data\n");
-			}
+			fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_cc_subtitle_as_simplexml: Out of memory.\n");
+		}
 
-		} while ((str = strtok_r(NULL, "\r\n", &save_str)));
+		char *line = sub->data ? strtok_r(sub->data, "\r\n", &save_str) : NULL;
+		while (line)
+		{
+			int length = get_str_basic(encoded, (unsigned char *)line, context->trim_subs, sub->enc_type, context->encoding, strlen(line));
+			if (length > 0)
+			{
+				write_simplexml_caption(context, encoded, length);
+				wrote_something = 1;
+			}
+			line = strtok_r(NULL, "\r\n", &save_str);
+		}
+		free(encoded);
 
 		freep(&sub->data);
 		lsub = sub;
@@ -398,27 +415,24 @@ int write_cc_subtitle_as_simplexml(struct cc_subtitle *sub, struct encoder_ctx *
 		lsub = sub;
 	}
 
-	return ret;
+	return wrote_something;
 }
 
 void write_cc_line_as_simplexml(struct eia608_screen *data, struct encoder_ctx *context, int line_number)
 {
-	int ret;
-	int length = 0;
-	char *cap = "<caption>";
-	char *cap1 = "</caption>";
-
-	length = get_str_basic(context->subline, data->characters[line_number],
-			       context->trim_subs, CCX_ENC_ASCII, context->encoding, CCX_DECODER_608_SCREEN_WIDTH);
-
-	ret = write(context->out->fh, cap, strlen(cap));
-	ret = write(context->out->fh, context->subline, length);
-	if (ret < length)
+	// &, < and > and the letters in their entities are the same in EIA-608 and ASCII,
+	// so the row can be escaped before it is converted
+	char *escaped = escape_plain_text((char *)data->characters[line_number]);
+	if (!escaped)
 	{
-		mprint("Warning:Loss of data\n");
+		fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_cc_line_as_simplexml: Out of memory.\n");
 	}
-	ret = write(context->out->fh, cap1, strlen(cap1));
-	ret = write(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+
+	int length = get_str_basic(context->subline, (unsigned char *)escaped,
+				   context->trim_subs, CCX_ENC_ASCII, context->encoding, strlen(escaped));
+	free(escaped);
+
+	write_simplexml_caption(context, context->subline, length);
 }
 
 int write_cc_buffer_as_simplexml(struct eia608_screen *data, struct encoder_ctx *context)
