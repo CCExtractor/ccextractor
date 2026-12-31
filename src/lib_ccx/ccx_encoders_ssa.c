@@ -140,6 +140,7 @@ int write_cc_bitmap_as_ssa(struct cc_subtitle *sub, struct encoder_ctx *context)
 			write_wrapped(context->out->fh, context->buffer, used);
 			write_wrapped(context->out->fh, str, len);
 			write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+			context->srt_counter++; // Not written, but if it stays 0 no captions are reported
 		}
 		freep(&str);
 	}

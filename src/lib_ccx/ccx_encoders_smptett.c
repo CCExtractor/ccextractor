@@ -145,6 +145,7 @@ int write_cc_bitmap_as_smptett(struct cc_subtitle *sub, struct encoder_ctx *cont
 				written = snprintf(buf, INITIAL_ENC_BUFFER_CAPACITY, "</p>\n");
 				if (written > 0 && (size_t)written < INITIAL_ENC_BUFFER_CAPACITY)
 					write_wrapped(context->out->fh, buf, written);
+				context->srt_counter++; // Not written, but if it stays 0 no captions are reported
 			}
 		}
 	}

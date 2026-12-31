@@ -500,6 +500,8 @@ int write_cc_bitmap_as_spupng(struct cc_subtitle *sub, struct encoder_ctx *conte
 	write_sputag_open(sp, sub->start_time, sub->end_time - 1);
 	wrote_opentag = 1; // Mark that we wrote the tag
 
+	context->srt_counter++; // Not written, but if it stays 0 no captions are reported
+
 #ifdef ENABLE_OCR
 	if (!context->nospupngocr)
 	{
