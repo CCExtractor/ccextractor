@@ -1434,7 +1434,8 @@ static int parse_caption_statement_data(ISDBSubContext *ctx, int lang_id, const 
 
 	if (ret > 0)
 	{
-		if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT)
+		if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT ||
+		    ccx_options.write_format == CCX_OF_SIMPLE_XML)
 		{
 			char *escaped = escape_plain_text((char *)buffer);
 			if (!escaped)

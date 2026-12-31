@@ -254,7 +254,8 @@ int ccx_mp4_process_tx3g_packet(struct lib_ccx_ctx *ctx,
 	memcpy(sub->data, data + 2, text_length);
 	*((char *)sub->data + text_length) = '\0';
 
-	if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT)
+	if (ccx_options.write_format == CCX_OF_WEBVTT || ccx_options.write_format == CCX_OF_SMPTETT ||
+	    ccx_options.write_format == CCX_OF_SIMPLE_XML)
 	{
 		char *escaped = escape_plain_text((char *)sub->data);
 		if (!escaped)
