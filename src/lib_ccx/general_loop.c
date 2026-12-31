@@ -1352,8 +1352,15 @@ int process_non_multiprogram_general_loop(struct lib_ccx_ctx *ctx,
 			{
 				// Use get_fts() which properly handles PTS jumps and maintains monotonic timing
 				(*dec_ctx)->dec_sub.prev->end_time = get_fts((*dec_ctx)->timing, (*dec_ctx)->current_field);
-				if ((*enc_ctx) != NULL)
+				if ((*enc_ctx) != NULL && (*enc_ctx)->prev != NULL)
+				{
 					encode_sub((*enc_ctx)->prev, (*dec_ctx)->dec_sub.prev);
+					if ((*enc_ctx)->prev->srt_counter)
+					{
+						*caps = 1;
+						ret = 1;
+					}
+				}
 				(*dec_ctx)->dec_sub.prev->got_output = 0;
 			}
 		}
@@ -1408,7 +1415,13 @@ int process_non_multiprogram_general_loop(struct lib_ccx_ctx *ctx,
 				{
 					dvb_dec->dec_sub.prev->end_time = get_fts(dvb_dec->timing, dvb_dec->current_field);
 					if (dvb_enc != NULL && dvb_enc->prev != NULL)
+					{
 						encode_sub(dvb_enc->prev, dvb_dec->dec_sub.prev);
+						if (dvb_enc->prev->srt_counter)
+						{
+							*caps = 1;
+						}
+					}
 					dvb_dec->dec_sub.prev->got_output = 0;
 				}
 			}
@@ -1607,8 +1620,14 @@ int general_loop(struct lib_ccx_ctx *ctx)
 					if (data_node->bufferdatatype == CCX_DVB_SUBTITLE && dec_ctx && dec_ctx->dec_sub.prev && dec_ctx->dec_sub.prev->end_time == 0)
 					{
 						dec_ctx->dec_sub.prev->end_time = (dec_ctx->timing->current_pts - dec_ctx->timing->min_pts) / (MPEG_CLOCK_FREQ / 1000);
-						if (enc_ctx != NULL)
+						if (enc_ctx != NULL && enc_ctx->prev != NULL)
+						{
 							encode_sub(enc_ctx->prev, dec_ctx->dec_sub.prev);
+							if (enc_ctx->prev->srt_counter)
+							{
+								caps = 1;
+							}
+						}
 						dec_ctx->dec_sub.prev->got_output = 0;
 					}
 				}

@@ -144,6 +144,7 @@ int write_cc_bitmap_as_sami(struct cc_subtitle *sub, struct encoder_ctx *context
 					if (i != 0)
 						write_wrapped(context->out->fh, context->encoded_br, context->encoded_br_length);
 					write_wrapped(context->out->fh, context->encoded_crlf, context->encoded_crlf_length);
+					context->srt_counter++; // Not written, but if it stays 0 no captions are reported
 				}
 			}
 		}

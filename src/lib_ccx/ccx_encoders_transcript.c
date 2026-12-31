@@ -97,6 +97,7 @@ int write_cc_bitmap_as_transcript(struct cc_subtitle *sub, struct encoder_ctx *c
 
 			write_wrapped(context->out->fh, context->encoded_end_frame, context->encoded_end_frame_length);
 			transcript_written_subs++;
+			context->srt_counter++; // Not written, but if it stays 0 no captions are reported
 		}
 	}
 #endif
