@@ -252,24 +252,30 @@ int dinit_libraries(struct lib_ccx_ctx **ctx)
 			encode_sub(enc_ctx, &dec_ctx->dec_sub);
 			dec_ctx->dec_sub.got_output = CCX_FALSE;
 		}
-		list_del(&dec_ctx->list);
-		dinit_cc_decode(&dec_ctx);
 	}
 	// The teardown above can still flush a pending subtitle and write it, so
 	// the transcript counters are only final here, before the encoders are freed.
 	int nothing_written = transcript_dropped_subs > 0 && transcript_written_subs == 0;
-	/* Clean up all encoders separately.
+	/* Clean up all encoders separately, while the decoders are still alive.
 	   With multi-DVB, multiple decoders share the same program_number
 	   but have different language-specific encoders. Cleaning encoders
-	   inside the decoder loop caused wrong encoder pairing and double-free. */
+	   inside the decoder loop caused wrong encoder pairing and double-free.
+	   Encoder footers may read the decoder timing data they borrow (for
+	   example the WebVTT X-TIMESTAMP-MAP header), so encoders must be
+	   destroyed before dinit_cc_decode() frees those timings. */
 	{
 		struct encoder_ctx *enc_tmp;
 		list_for_each_entry_safe(enc_ctx, enc_tmp, &lctx->enc_ctx_head, list, struct encoder_ctx)
 		{
-			LLONG cfts = 0; // Use 0 as fallback since decoders are already freed
+			LLONG cfts = 0; // End credits get no decoder timestamp here
 			list_del(&enc_ctx->list);
 			dinit_encoder(&enc_ctx, cfts);
 		}
+	}
+	list_for_each_entry_safe(dec_ctx, dec_ctx1, &lctx->dec_ctx_head, list, struct lib_cc_decode)
+	{
+		list_del(&dec_ctx->list);
+		dinit_cc_decode(&dec_ctx);
 	}
 
 	// free EPG memory
