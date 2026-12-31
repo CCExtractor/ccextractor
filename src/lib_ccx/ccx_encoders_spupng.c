@@ -746,7 +746,7 @@ uint32_t *utf8_to_utf32(char *src)
 	size_t len_src, len_dst;
 
 	len_src = strlen(src);
-	len_dst = (len_src + 2) * 4; // one for FEFF and one for \0
+	len_dst = (len_src + 1) * 4; // one for \0
 
 	uint32_t *string_utf32 = (uint32_t *)calloc(len_dst, 1);
 	if (!string_utf32)
@@ -758,7 +758,8 @@ uint32_t *utf8_to_utf32(char *src)
 	char *inbuf = src;
 	char *outbuf = (char *)string_utf32;
 
-	iconv_t cd = iconv_open("UTF-32", "UTF-8");
+	// Not "UTF-32": that adds a byte order mark, and its byte order depends on the iconv in use
+	iconv_t cd = iconv_open("UTF-32BE", "UTF-8");
 	int result = iconv(cd, &inbuf, &inbufbytesleft, &outbuf, &outbufbytesleft);
 	if (result == -1)
 		mprint("iconv failed to convert UTF-8 to UTF-32. errno is %d\n", errno);
@@ -769,6 +770,70 @@ uint32_t *utf8_to_utf32(char *src)
 
 // Convert big-endian and little-endian
 #define BigtoLittle32(A) ((((uint32_t)(A) & 0xff000000) >> 24) | (((uint32_t)(A) & 0x00ff0000) >> 8) | (((uint32_t)(A) & 0x0000ff00) << 8) | (((uint32_t)(A) & 0x000000ff) << 24))
+
+// Returns the length of the tag at the start of text, or 0 if there is none.
+// Only the tags that our decoders write count. Any other '<' is part of the caption.
+static size_t get_tag_length(const char *text)
+{
+	static const char *const tags[] = {"<i>", "</i>", "<u>", "</u>", "</font>"};
+	for (size_t i = 0; i < sizeof(tags) / sizeof(tags[0]); i++)
+	{
+		size_t length = strlen(tags[i]);
+		if (strncmp(text, tags[i], length) == 0)
+		{
+			return length;
+		}
+	}
+
+	if (strncmp(text, "<font color=", strlen("<font color=")) == 0)
+	{
+		const char *end = strchr(text, '>');
+		return end ? (size_t)(end - text) + 1 : 0;
+	}
+	return 0;
+}
+
+// Copies the tag or the text up to the next tag from the start of str to token,
+// and returns its length
+static size_t read_token(const char *str, char *token)
+{
+	size_t length = get_tag_length(str);
+	if (length == 0)
+	{
+		do
+		{
+			length++;
+		} while (str[length] && get_tag_length(str + length) == 0);
+	}
+
+	memcpy(token, str, length);
+	token[length] = '\0';
+	return length;
+}
+
+// Adds empty rows, step at a time, until the canvas is at least min_height high.
+// Returns the canvas, which may have moved.
+static struct pixel_t *expand_canvas(struct pixel_t *canvas, int width, int *height, int min_height, int step)
+{
+	int old_height = *height;
+	while (*height < min_height)
+	{
+		*height += step;
+	}
+	if (*height == old_height)
+	{
+		return canvas;
+	}
+
+	canvas = realloc(canvas, width * *height * sizeof(struct pixel_t));
+	if (!canvas)
+	{
+		fatal(EXIT_NOT_ENOUGH_MEMORY, "In expand_canvas: Out of memory expanding canvas. Need %lu bytes.",
+		      (unsigned long)(width * *height * sizeof(struct pixel_t)));
+	}
+	memset(canvas + old_height * width, 0, (*height - old_height) * width * sizeof(struct pixel_t));
+	return canvas;
+}
 
 // Generate PNG file from an UTF-8 string (str)
 // PNG file will be stored at output
@@ -798,6 +863,7 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 	int line_height = FONT_SIZE * 1.0;
 	int extender = FONT_SIZE * 0.4; // to prevent characters like $ and _ (exceed baseline) from being cut and to add room for underlining
 	int line_spacing = FONT_SIZE * 0.8;
+	int canvas_step = line_height + line_spacing + extender * 2;
 
 	int cursor_x = 0;
 	int cursor_y = line_height * 2;
@@ -813,15 +879,13 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 	memset(buffer, 0, canvas_width * canvas_height * sizeof(struct pixel_t));
 
 	// str = "<font color=\"#66CDAA\"> __ This should be aquamarine </font> Regular <i> Italics font</i> <font color=\"#00ff00\">This should be green.</font> <u> Underlining __ testing </u> Regular text. Even more text. Random text. More text."; // Test string
-	char *tmp = strdup(str);
+	char *token = malloc(strlen(str) + 1);
 
-	if (!tmp)
+	if (!token)
 	{
 		free(buffer);
 		return -1;
 	}
-
-	char *token = strtok(tmp, "<>");
 
 	int color = 0xffffff;
 	int prev_color = 0xffffff;
@@ -829,34 +893,31 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 	int font = 0;
 	face = face_regular;
 
-	while (token != NULL)
+	while (*str)
 	{
-		if (strlen(token) == 1 && strncmp("i", token, 1) == 0)
+		str += read_token(str, token);
+
+		if (strcmp(token, "<i>") == 0)
 		{
-			token = strtok(NULL, "<>");
 			face = face_italics;
 			continue;
 		}
-		else if (strlen(token) == 2 && strncmp("/i", token, 2) == 0)
+		if (strcmp(token, "</i>") == 0)
 		{
 			face = face_regular;
-			token = strtok(NULL, "<>");
 			continue;
 		}
-		if (strlen(token) == 1 && strncmp("u", token, 1) == 0)
+		if (strcmp(token, "<u>") == 0)
 		{
 			underline = 1;
-			token = strtok(NULL, "<>");
 			continue;
 		}
-		else if (strlen(token) == 2 && strncmp("/u", token, 2) == 0)
+		if (strcmp(token, "</u>") == 0)
 		{
 			underline = 0;
-			token = strtok(NULL, "<>");
 			continue;
 		}
-
-		else if (strlen(token) > 9 && strncmp("font color", token, 10) == 0)
+		if (get_tag_length(token) > 0 && strncmp(token, "<font", 5) == 0)
 		{
 			// If the font element is already nested in another font element
 			if (font)
@@ -865,30 +926,17 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 			}
 
 			font = 1;
-			char color_value[7];
 
 			// Isolate the hex color value
-			int start = 0;
-			for (int i = 0; i < strlen(token); i++)
-			{
-				if (token[i] == '#')
-				{
-					start = i + 1;
-					break;
-				}
-			}
-			strncpy(color_value, &token[start], 6);
-			color_value[6] = 0; // For null termination of string
-			color = (int)strtol(color_value, NULL, 16);
+			const char *hex_color = strchr(token, '#');
+			color = hex_color ? (int)strtol(hex_color + 1, NULL, 16) : 0xffffff;
 
 			// mprint("Color: 0x%x\n", color);
-			token = strtok(NULL, "<>");
 			continue;
 		}
-		else if (strlen(token) > 4 && strncmp("/font", token, 5) == 0)
+		if (strcmp(token, "</font>") == 0)
 		{
 			font = 0;
-			token = strtok(NULL, "<>");
 			color = prev_color;
 			continue;
 		}
@@ -904,6 +952,12 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 		{
 			uint32_t current_char_code = BigtoLittle32(*iter); // Convert big-endian and little-endian
 
+			// Teletext lines end with "\r\n", and fonts draw '\r' as an empty box
+			if (current_char_code == '\r')
+			{
+				continue;
+			}
+
 			if (FT_Load_Char(face, current_char_code, FT_LOAD_RENDER))
 				continue; // ignore errors
 
@@ -917,43 +971,31 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 				center_justify(buffer, canvas_width, cursor_y - line_height - extender, cursor_x, line_height + extender * 2);
 				cursor_x = 0;
 				cursor_y += line_height + line_spacing;
+				buffer = expand_canvas(buffer, canvas_width, &canvas_height, cursor_y + extender, canvas_step);
 				continue;
 			}
 
-			// Expand canvas if needed
-			while (cursor_y - slot->bitmap_top + line_height + line_spacing + extender * 2 >= canvas_height)
-			{
-				int old_height = canvas_height;
-				canvas_height += line_height + line_spacing + extender * 2;
-				struct pixel_t *new_buffer = realloc(buffer, canvas_width * canvas_height * sizeof(struct pixel_t));
-				if (new_buffer == NULL)
-				{
-					free(buffer);
-					free(tmp);
-					free(string_utf32);
-					fatal(EXIT_NOT_ENOUGH_MEMORY, "In spupng_export_string2png: Out of memory expanding buffer. Need %lu bytes.",
-					      (unsigned long)(canvas_width * canvas_height * sizeof(struct pixel_t)));
-				}
-				memset(new_buffer + old_height * canvas_width, 0, (canvas_height - old_height) * canvas_width * sizeof(struct pixel_t));
-				buffer = new_buffer;
+			buffer = expand_canvas(buffer, canvas_width, &canvas_height,
+					       cursor_y - slot->bitmap_top + canvas_step + 1, canvas_step);
+
+			// TODO: this kind of line break may break characters in the middle!
+			if ((cursor_x + (slot->advance.x >> 6)) > canvas_width)
+			{ // Time for a line-break!
+				// But before that, let's center justify the subtitle.
+				// Valid subtitle area: (0, cursor_y) to (cursor_x, cursor_y + line_height)
+				black_background(buffer, canvas_width, 0, cursor_y - line_height - extender, cursor_x, line_height + extender * 2);
+				center_justify(buffer, canvas_width, cursor_y - line_height - extender, cursor_x, line_height + extender * 2);
+
+				// Set the cursor
+				cursor_x = 0;
+				cursor_y += line_height + line_spacing;
+				buffer = expand_canvas(buffer, canvas_width, &canvas_height,
+						       cursor_y - slot->bitmap_top + canvas_step + 1, canvas_step);
 			}
 
 			// Characters such as ' ' don't have bitmap.
 			if (bitmap != NULL)
 			{
-				// TODO: this kind of line break may break characters in the middle!
-				if ((cursor_x + (slot->advance.x >> 6)) > canvas_width)
-				{ // Time for a line-break!
-					// But before that, let's center justify the subtitle.
-					// Valid subtitle area: (0, cursor_y) to (cursor_x, cursor_y + line_height)
-					black_background(buffer, canvas_width, 0, cursor_y - line_height - extender, cursor_x, line_height + extender * 2);
-					center_justify(buffer, canvas_width, cursor_y - line_height - extender, cursor_x, line_height + extender * 2);
-
-					// Set the cursor
-					cursor_x = 0;
-					cursor_y += line_height + line_spacing;
-				}
-
 				draw_to_buffer(buffer, canvas_width, slot->bitmap, cursor_x, cursor_y - slot->bitmap_top, color);
 
 				if (underline)
@@ -995,7 +1037,6 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 			cursor_x += slot->advance.x >> 6;
 			cursor_y += slot->advance.y >> 6;
 		}
-		token = strtok(NULL, "<>");
 		free(string_utf32);
 	}
 
@@ -1017,7 +1058,7 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 	sp->img_w = canvas_width;
 	sp->img_h = canvas_height;
 	write_image(buffer, output, canvas_width, canvas_height);
-	free(tmp);
+	free(token);
 	free(buffer);
 	FT_Done_Face(face_regular);
 	FT_Done_Face(face_italics);
@@ -1025,9 +1066,9 @@ int spupng_export_string2png(struct spupng_t *sp, char *str, FILE *output)
 }
 
 // Convert EIA608 Data(buffer) to string
-// out must have at least 256 characters' space
+// out must have at least EIA608_OUT_SIZE characters' space, enough for every row with its tags
 // Return value is the length of the output string
-#define EIA608_OUT_SIZE 256
+#define EIA608_OUT_SIZE (CCX_DECODER_608_SCREEN_ROWS * SUBLINESIZE)
 int eia608_to_str(struct encoder_ctx *context, struct eia608_screen *data, char *out)
 {
 
@@ -1087,7 +1128,6 @@ int eia608_to_str(struct encoder_ctx *context, struct eia608_screen *data, char 
 					out[str_len++] = '\n';
 					out[str_len] = '\0';
 				}
-				str_len++; // Count the newline even if truncated (for return value)
 			}
 			first = 0;
 			// Copy at most what fits in remaining buffer
@@ -1173,7 +1213,7 @@ int spupng_write_ccbuffer(struct spupng_t *sp, struct eia608_screen *data,
 
 	int row;
 	int empty_buf = 1;
-	char str[512] = "";
+	char str[EIA608_OUT_SIZE] = "";
 
 	// Check if it is blank page.
 	for (row = 0; row < 15; row++)
