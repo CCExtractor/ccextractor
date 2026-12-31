@@ -380,59 +380,45 @@ int write_cc_subtitle_as_webvtt(struct cc_subtitle *sub, struct encoder_ctx *con
 	return ret;
 }
 
-void get_color_events(int *color_events, int line_num, struct eia608_screen *data)
+static void open_webvtt_font(struct encoder_ctx *context, enum font_bits font)
 {
-	int first, last;
-	get_sentence_borders(&first, &last, line_num, data);
-
-	int last_color = COL_WHITE;
-	for (int i = first; i <= last; i++)
+	if (font & FONT_ITALICS)
 	{
-		if (data->colors[line_num][i] != last_color)
-		{
-			// It does not make sense to keep the default white color in the events
-			// WebVTT supports colors only is [COL_WHITE..COL_MAGENTA]
-			if (data->colors[line_num][i] <= COL_MAGENTA)
-				color_events[i] |= data->colors[line_num][i]; // Add this new color
-
-			if (last_color != COL_WHITE && last_color <= COL_MAGENTA)
-				color_events[i - 1] |= last_color << 16; // Remove old color (event in the second part of the integer)
-
-			last_color = data->colors[line_num][i];
-		}
+		write_wrapped(context->out->fh, "<i>", 3);
 	}
-
-	if (last_color != COL_WHITE)
+	if (font & FONT_UNDERLINED)
 	{
-		color_events[last] |= last_color << 16;
+		write_wrapped(context->out->fh, "<u>", 3);
 	}
 }
 
-void get_font_events(int *font_events, int line_num, struct eia608_screen *data)
+static void close_webvtt_font(struct encoder_ctx *context, enum font_bits font)
 {
-	int first, last;
-	get_sentence_borders(&first, &last, line_num, data);
-
-	int last_font = FONT_REGULAR;
-	for (int i = first; i <= last; i++)
+	if (font & FONT_UNDERLINED)
 	{
-		if (data->fonts[line_num][i] != last_font)
-		{
-			// It does not make sense to keep the regular font in the events
-			// WebVTT supports all fonts from C608
-			if (data->fonts[line_num][i] != FONT_REGULAR)	    // Really can do it without condition because FONT_REGULAR == 0
-				font_events[i] |= data->fonts[line_num][i]; // Add this new font
-
-			if (last_font != FONT_REGULAR)
-				font_events[i] |= last_font << 16; // Remove old font (event in the second part of the integer)
-
-			last_font = data->fonts[line_num][i];
-		}
+		write_wrapped(context->out->fh, "</u>", 4);
 	}
-
-	if (last_font != FONT_REGULAR)
+	if (font & FONT_ITALICS)
 	{
-		font_events[last] |= last_font << 16;
+		write_wrapped(context->out->fh, "</i>", 4);
+	}
+}
+
+static void open_webvtt_color(struct encoder_ctx *context, enum ccx_decoder_608_color_code color)
+{
+	if (color != COL_WHITE)
+	{
+		write_wrapped(context->out->fh, "<c.", 3);
+		write_wrapped(context->out->fh, color_text[color][0], strlen(color_text[color][0]));
+		write_wrapped(context->out->fh, ">", 1);
+	}
+}
+
+static void close_webvtt_color(struct encoder_ctx *context, enum ccx_decoder_608_color_code color)
+{
+	if (color != COL_WHITE)
+	{
+		write_wrapped(context->out->fh, "</c>", 4);
 	}
 }
 
@@ -496,100 +482,62 @@ int write_cc_buffer_as_webvtt(struct eia608_screen *data, struct encoder_ctx *co
 				dbg_print(CCX_DMT_DECODER_608, "%s\n", context->subline);
 			}
 
-			int *color_events;
-			int *font_events;
-			if (ccx_options.use_webvtt_styling)
-			{
-				color_events = (int *)calloc(COLUMNS + 1, sizeof(int));
-				if (!color_events)
-					fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_cc_bitmap_as_webvtt: Out of memory allocating color_events.");
-				font_events = (int *)calloc(COLUMNS + 1, sizeof(int));
-				if (!font_events)
-				{
-					free(color_events);
-					fatal(EXIT_NOT_ENOUGH_MEMORY, "In write_cc_bitmap_as_webvtt: Out of memory allocating font_events.");
-				}
+			// The tags that are open. The color tag is always inside the font tags, so that
+			// they are closed in the opposite order. White and regular don't need a tag.
+			enum font_bits open_font = FONT_REGULAR;
+			enum ccx_decoder_608_color_code open_color = COL_WHITE;
 
-				get_color_events(color_events, i, data);
-				get_font_events(font_events, i, data);
-			}
-
-			// Write symbol by symbol with events
-			for (int j = 0; j < COLUMNS + 1; j++)
+			for (int j = first; j <= last && line[j] != '\0'; j++)
 			{
 				if (ccx_options.use_webvtt_styling)
 				{
-					// opening events for fonts
-					int open_font = font_events[j] & 0xFF; // Last 16 bytes
-					if (open_font != FONT_REGULAR)
+					enum font_bits font = data->fonts[i][j];
+					enum ccx_decoder_608_color_code color = data->colors[i][j];
+					if (color == COL_TRANSPARENT) // Empty cell
 					{
-						if (open_font & FONT_ITALICS)
-							write_wrapped(context->out->fh, "<i>", 3);
-						if (open_font & FONT_UNDERLINED)
-							write_wrapped(context->out->fh, "<u>", 3);
+						font = FONT_REGULAR;
+					}
+					if (color > COL_MAGENTA) // WebVTT has no class for it
+					{
+						color = COL_WHITE;
 					}
 
-					// opening events for colors
-					int open_color = color_events[j] & 0xFF; // Last 16 bytes
-					if (open_color != COL_WHITE)
+					if (font != open_font || color != open_color)
 					{
-						write_wrapped(context->out->fh, "<c.", 3);
-						write_wrapped(context->out->fh, color_text[open_color][0], strlen(color_text[open_color][0]));
-						write_wrapped(context->out->fh, ">", 1);
+						close_webvtt_color(context, open_color);
+						if (font != open_font)
+						{
+							close_webvtt_font(context, open_font);
+							open_webvtt_font(context, font);
+						}
+						open_webvtt_color(context, color);
+						open_font = font;
+						open_color = color;
 					}
 				}
 
-				// write current text symbol
-				if (line[j] != '\0' && j >= first && j <= last)
+				unsigned char c = line[j];
+				if (c == '&')
 				{
-					unsigned char c = data->characters[i][j];
-					if (c == '&')
-					{
-						write_wrapped(context->out->fh, "&amp;", 5);
-					}
-					else if (c == '<')
-					{
-						write_wrapped(context->out->fh, "&lt;", 4);
-					}
-					else if (c == '>')
-					{
-						write_wrapped(context->out->fh, "&gt;", 4);
-					}
-					else
-					{
-						unsigned char buf[5] = {0};
-						// Note: reference should be safe even when j == COLUMNS; characters is nul-terminated
-						int bytes = get_char_in_utf_8(buf, c);
-						write_wrapped(context->out->fh, buf, bytes);
-					}
+					write_wrapped(context->out->fh, "&amp;", 5);
 				}
-
-				if (ccx_options.use_webvtt_styling)
+				else if (c == '<')
 				{
-					// closing events for colors
-					int close_color = color_events[j] >> 16; // First 16 bytes
-					if (close_color != COL_WHITE)
-					{
-						write_wrapped(context->out->fh, "</c>", 4);
-					}
-
-					// closing events for fonts
-					int close_font = font_events[j] >> 16; // First 16 bytes
-					if (close_font != FONT_REGULAR)
-					{
-						if (close_font & FONT_UNDERLINED)
-							write_wrapped(context->out->fh, "</u>", 4);
-						if (close_font & FONT_ITALICS)
-							write_wrapped(context->out->fh, "</i>", 4);
-					}
+					write_wrapped(context->out->fh, "&lt;", 4);
+				}
+				else if (c == '>')
+				{
+					write_wrapped(context->out->fh, "&gt;", 4);
+				}
+				else
+				{
+					unsigned char buf[5] = {0};
+					int bytes = get_char_in_utf_8(buf, c);
+					write_wrapped(context->out->fh, buf, bytes);
 				}
 			}
-
-			if (ccx_options.use_webvtt_styling)
-			{
-				free(color_events);
-				free(font_events);
-			}
+			close_webvtt_color(context, open_color);
+			close_webvtt_font(context, open_font);
 
 			written = write(context->out->fh,
 					context->encoded_crlf, context->encoded_crlf_length);
