@@ -8,22 +8,39 @@ use std::cmp::Ordering;
 use std::os::unix::prelude::IntoRawFd;
 #[cfg(windows)]
 use std::os::windows::io::IntoRawHandle;
-use std::{ffi::CStr, fs::File};
+use std::{
+    ffi::CStr,
+    fs::{File, OpenOptions},
+};
 
 #[cfg(windows)]
 use crate::bindings::_get_osfhandle;
 
-use super::output::{color_to_hex, is_utf16_charset, write_char, Writer};
+use super::output::{color_to_hex, find_charset_encoding, is_utf16_charset, write_char, Writer};
 use super::timing::{get_scc_time_str, get_time_str};
 use super::{CCX_DTVCC_SCREENGRID_COLUMNS, CCX_DTVCC_SCREENGRID_ROWS};
 use crate::{
     bindings::*,
-    current_fps,
+    ccx_options, current_fps,
     utils::{is_false, is_true},
 };
-use encoding_rs::Encoding;
 
 use log::{debug, warn};
+
+/// Open the output file of a CEA-708 service.
+///
+/// Like the main output file (`init_write()`), `--append` adds to an
+/// existing file instead of replacing it.
+fn open_output_file(filename: &str, append: bool) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.truncate(true);
+    }
+    options.open(filename)
+}
 
 impl dtvcc_tv_screen {
     /// Clear all text from TV screen
@@ -76,7 +93,10 @@ impl dtvcc_tv_screen {
                     .map_err(|err| err.to_string())
             }?;
             debug!("dtvcc_writer_output: creating {filename}");
-            let file = File::create(filename).map_err(|err| format!("{}: {}", filename, err))?;
+            let file = open_output_file(filename, unsafe {
+                is_true(ccx_options.enc_cfg.append_mode)
+            })
+            .map_err(|err| format!("{}: {}", filename, err))?;
             writer.writer_ctx.fd = file.into_raw_fd();
 
             if is_false(writer.no_bom) {
@@ -111,8 +131,10 @@ impl dtvcc_tv_screen {
                         .map_err(|err| err.to_string())
                 }?;
                 debug!("dtvcc_writer_output: creating {}", filename);
-                let file =
-                    File::create(filename).map_err(|err| format!("{}: {}", filename, err))?;
+                let file = open_output_file(filename, unsafe {
+                    is_true(ccx_options.enc_cfg.append_mode)
+                })
+                .map_err(|err| format!("{}: {}", filename, err))?;
                 writer.writer_ctx.fhandle = file.into_raw_handle();
 
                 if is_false(writer.no_bom) {
@@ -273,7 +295,7 @@ impl dtvcc_tv_screen {
                 debug!("Charset: {charset}");
 
                 // Look up the encoding by label (name)
-                if let Some(encoding) = Encoding::for_label(charset.as_bytes()) {
+                if let Some(encoding) = find_charset_encoding(charset) {
                     let (cow, _encoding_used, had_errors) = encoding.decode(&buf);
                     if had_errors {
                         println!("Warning: Had errors during encoding from {charset} to UTF-8");
@@ -282,6 +304,18 @@ impl dtvcc_tv_screen {
                         println!("Warning: Encoding specified ({}) does not match encoding detected ({})",charset,_encoding_used.name());
                     }
                     writer.write_to_file(cow.as_bytes())?;
+                } else {
+                    // iconv accepted the name but encoding_rs can't convert from it:
+                    // write the text unconverted instead of dropping it.
+                    static WARNED: std::sync::Once = std::sync::Once::new();
+                    WARNED.call_once(|| {
+                        if let Some(logger) = lib_ccxr::util::log::logger() {
+                            logger.log_info(&format_args!(
+                                "[CEA-708] Can't convert from charset \"{charset}\", writing the text unconverted\n"
+                            ));
+                        }
+                    });
+                    writer.write_to_file(&buf)?;
                 }
             }
         } else {
@@ -474,16 +508,19 @@ impl dtvcc_tv_screen {
                 }
             }
         }
+        // The header must be the first line of the file. cc_count is 1 on the
+        // first screen printed for this service, so write it then, before any
+        // early return for an empty screen.
+        if self.cc_count == 1 {
+            writer.write_to_file(b"Scenarist_SCC V1.0\n\n")?;
+        }
+
         if self.is_screen_empty(writer) {
             return Ok(());
         }
 
         if self.time_ms_show + writer.subs_delay < 0 {
             return Ok(());
-        }
-
-        if self.cc_count == 2 {
-            writer.write_to_file(b"Scenarist_SCC V1.0\n\n")?;
         }
 
         // Shift by --delay, like the other formats
@@ -860,12 +897,21 @@ mod test {
     #[cfg(unix)]
     fn test_write_scc_applies_subs_delay() {
         // current_fps is mocked to 30.0 in tests: 1500 ms minus one frame
-        // (33 ms) is 1467 ms => 00:00:01:14
+        // (33 ms) is 1467 ms => 00:00:01:14. cc_count is 1, so the header
+        // comes first.
         let output = write_screen_with_delay(ccx_output_format::CCX_OF_SCC, 0);
-        assert!(output.starts_with("00:00:01:14\t"), "{}", output);
+        assert!(
+            output.starts_with("Scenarist_SCC V1.0\n\n00:00:01:14\t"),
+            "{}",
+            output
+        );
 
         let output = write_screen_with_delay(ccx_output_format::CCX_OF_SCC, 5000);
-        assert!(output.starts_with("00:00:06:14\t"), "{}", output);
+        assert!(
+            output.starts_with("Scenarist_SCC V1.0\n\n00:00:06:14\t"),
+            "{}",
+            output
+        );
     }
 
     #[test]
@@ -914,6 +960,156 @@ mod test {
             "unexpected SCC timecode: {:?}",
             output
         );
+    }
+
+    /// Runs write_scc on `screen` into a temp file and returns what was written.
+    #[cfg(unix)]
+    fn write_scc_output(screen: &dtvcc_tv_screen) -> String {
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::io::AsRawFd;
+        use tempfile::tempfile;
+
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+        let mut temp_file = tempfile().expect("Failed to create temp file");
+        writer_ctx.fd = temp_file.as_raw_fd();
+        writer_ctx.filename = std::ptr::null_mut();
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            0,
+            ccx_output_format::CCX_OF_SCC,
+            &mut writer_ctx,
+            0,
+            &transcript_settings,
+            0,
+            b"\r\n",
+        );
+        screen
+            .write_scc(&mut writer)
+            .expect("write_scc should succeed");
+
+        temp_file.seek(SeekFrom::Start(0)).unwrap();
+        let mut output = String::new();
+        temp_file.read_to_string(&mut output).unwrap();
+        output
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_scc_header_before_first_caption() {
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.cc_count = 1; // first screen printed for this service
+        screen.time_ms_show = 500;
+        screen.time_ms_hide = 2000;
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+
+        let output = write_scc_output(&screen);
+        assert!(
+            output.starts_with("Scenarist_SCC V1.0\n\n00:00:00:14\t"),
+            "header must come before the first caption: {:?}",
+            output
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_scc_header_only_once() {
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.cc_count = 2; // second screen: header was already written
+        screen.time_ms_show = 500;
+        screen.time_ms_hide = 2000;
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+
+        let output = write_scc_output(&screen);
+        assert!(
+            !output.contains("Scenarist_SCC"),
+            "header must not be repeated: {:?}",
+            output
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_scc_header_when_first_screen_empty() {
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.cc_count = 1;
+
+        let output = write_scc_output(&screen);
+        assert_eq!(output, "Scenarist_SCC V1.0\n\n");
+    }
+
+    /// Runs write_row on row 0 of `screen` with a --service charset and
+    /// returns what was written.
+    #[cfg(unix)]
+    fn write_row_with_charset(screen: &dtvcc_tv_screen, charset: &str) -> Vec<u8> {
+        use std::ffi::CString;
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::io::AsRawFd;
+        use tempfile::tempfile;
+
+        let charset = CString::new(charset).unwrap();
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+        let mut temp_file = tempfile().expect("Failed to create temp file");
+        writer_ctx.fd = temp_file.as_raw_fd();
+        writer_ctx.filename = std::ptr::null_mut();
+        writer_ctx.charset = charset.as_ptr() as *mut _;
+        // dtvcc_writer_init() opened an iconv descriptor for the charset
+        writer_ctx.cd = 1 as iconv_t;
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            0,
+            ccx_output_format::CCX_OF_SRT,
+            &mut writer_ctx,
+            1,
+            &transcript_settings,
+            0,
+            b"\r\n",
+        );
+        screen
+            .write_row(&mut writer, 0, false)
+            .expect("write_row should succeed");
+
+        temp_file.seek(SeekFrom::Start(0)).unwrap();
+        let mut output = Vec::new();
+        temp_file.read_to_end(&mut output).unwrap();
+        output
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_row_iconv_charset_name() {
+        // "Hi 가" in EUC-KR / CP949: 가 is 0xB0A1
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.chars[0][0] = dtvcc_symbol::new(b'H' as u16);
+        screen.chars[0][1] = dtvcc_symbol::new(b'i' as u16);
+        screen.chars[0][2] = dtvcc_symbol::new(b' ' as u16);
+        screen.chars[0][3] = dtvcc_symbol::new(0xB0A1);
+
+        for charset in ["EUC-KR", "CP949", "UHC", "EUCKR"] {
+            let output = write_row_with_charset(&screen, charset);
+            assert_eq!(
+                String::from_utf8_lossy(&output),
+                "Hi 가",
+                "charset {charset}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_row_unknown_charset_keeps_text() {
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.chars[0][0] = dtvcc_symbol::new(b'H' as u16);
+        screen.chars[0][1] = dtvcc_symbol::new(b'i' as u16);
+
+        // iconv knows JOHAB, encoding_rs doesn't
+        let output = write_row_with_charset(&screen, "JOHAB");
+        assert_eq!(output, b"Hi");
     }
 
     #[test]
@@ -1026,5 +1222,104 @@ mod test {
             .expect_err("creating a file over a directory must fail");
         assert!(err.contains(&path), "error should name the file: {}", err);
         assert_eq!(writer_ctx.fd, -1);
+    }
+
+    #[test]
+    fn test_open_output_file_append_and_truncate() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("out.p1.svc01.srt");
+        let path = path.to_str().unwrap();
+
+        // --append on a file that doesn't exist yet creates it
+        open_output_file(path, true)
+            .unwrap()
+            .write_all(b"EXISTING LINE\n")
+            .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"EXISTING LINE\n");
+
+        // --append keeps what is already there and writes after it
+        open_output_file(path, true)
+            .unwrap()
+            .write_all(b"new caption\n")
+            .unwrap();
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            b"EXISTING LINE\nnew caption\n"
+        );
+
+        // Without --append the file is replaced, as before
+        open_output_file(path, false)
+            .unwrap()
+            .write_all(b"fresh\n")
+            .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"fresh\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_writer_output_appends_with_append_mode() {
+        // With --append, the per-service file keeps what is already in it
+        // and the captions are written after it (issue #2567).
+        use std::ffi::CString;
+        use std::os::unix::io::FromRawFd;
+
+        let mut screen = get_zero_allocated_obj::<dtvcc_tv_screen>();
+        screen.time_ms_show = 1500;
+        screen.time_ms_hide = 2500;
+        screen.chars[0][0] = dtvcc_symbol::new(0x41);
+        screen.cc_count = 1;
+        let mut writer_ctx = get_zero_allocated_obj::<dtvcc_writer_ctx>();
+        writer_ctx.cd = (-1_isize) as iconv_t;
+        let transcript_settings = get_zero_allocated_obj::<ccx_encoders_transcript_format>();
+
+        let dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let path = dir.path().join("w.p1.svc01.srt");
+        std::fs::write(&path, b"EXISTING LINE\n").unwrap();
+        let filename = CString::new(path.to_str().unwrap()).unwrap();
+        writer_ctx.fd = -1;
+        writer_ctx.filename = filename.as_ptr() as *mut _;
+
+        let mut counter = 0u32;
+        let mut writer = Writer::new(
+            &mut counter,
+            0,
+            ccx_output_format::CCX_OF_SRT,
+            &mut writer_ctx,
+            1, // no font tags, the pen colors here are zeroed
+            &transcript_settings,
+            1, // no BOM
+            b"\r\n",
+        );
+
+        // ccx_options is shared with the command line tests, which reset it
+        // under this lock.
+        let result = {
+            let _guard = crate::cli_tests::PARSE_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            unsafe { ccx_options.enc_cfg.append_mode = 1 };
+            let result = screen.writer_output(&mut writer);
+            unsafe { ccx_options.enc_cfg.append_mode = 0 };
+            result
+        };
+        result.expect("writer_output should succeed");
+        assert!(writer_ctx.fd >= 0);
+        // Close the fd the writer opened
+        drop(unsafe { File::from_raw_fd(writer_ctx.fd) });
+
+        let output = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            output.starts_with("EXISTING LINE\n"),
+            "existing content must be kept: {:?}",
+            output
+        );
+        let rest = &output["EXISTING LINE\n".len()..];
+        assert!(
+            rest == "1\r\n00:00:01,500 --> 00:00:02,500\r\nA\r\n\r\n",
+            "captions must follow the existing content: {:?}",
+            output
+        );
     }
 }

@@ -216,7 +216,7 @@ end:
 	return ctx;
 }
 
-void dinit_libraries(struct lib_ccx_ctx **ctx)
+int dinit_libraries(struct lib_ccx_ctx **ctx)
 {
 	struct lib_ccx_ctx *lctx = *ctx;
 	struct encoder_ctx *enc_ctx;
@@ -255,6 +255,9 @@ void dinit_libraries(struct lib_ccx_ctx **ctx)
 		list_del(&dec_ctx->list);
 		dinit_cc_decode(&dec_ctx);
 	}
+	// The teardown above can still flush a pending subtitle and write it, so
+	// the transcript counters are only final here, before the encoders are freed.
+	int nothing_written = transcript_dropped_subs > 0 && transcript_written_subs == 0;
 	/* Clean up all encoders separately.
 	   With multi-DVB, multiple decoders share the same program_number
 	   but have different language-specific encoders. Cleaning encoders
@@ -285,6 +288,7 @@ void dinit_libraries(struct lib_ccx_ctx **ctx)
 		lctx->inputfile = NULL;
 	}
 	freep(ctx);
+	return nothing_written;
 }
 
 int is_decoder_processed_enough(struct lib_ccx_ctx *ctx)
@@ -607,4 +611,35 @@ struct encoder_ctx *update_encoder_list_cinfo(struct lib_ccx_ctx *ctx, struct ca
 struct encoder_ctx *update_encoder_list(struct lib_ccx_ctx *ctx)
 {
 	return update_encoder_list_cinfo(ctx, NULL);
+}
+
+/* For text subtitles that are encoded directly (MP4 tx3g): like CEA-608, --startat and --endat
+   select a subtitle by its original start time, then --delay shifts it. Returns 0, after freeing
+   the text, if the subtitle must not be written. */
+int apply_extraction_options_to_text(struct lib_ccx_ctx *ctx, struct cc_subtitle *sub)
+{
+	// The decoder settings, not ccx_options: copy_to_rust() turns an unset extraction time there
+	// into a set one (0) when a file is opened
+	struct ccx_decoders_common_settings_t *settings = ctx->dec_global_setting;
+	int keep = 1;
+	if (settings->extraction_start.set && sub->start_time < settings->extraction_start.time_in_ms)
+	{
+		keep = 0;
+	}
+	if (settings->extraction_end.set && sub->start_time > settings->extraction_end.time_in_ms)
+	{
+		keep = 0;
+	}
+	if (keep)
+	{
+		sub->start_time += settings->subs_delay;
+		sub->end_time += settings->subs_delay;
+		keep = sub->start_time >= 0 && sub->end_time > 0; // as for CEA-608 in encode_sub()
+	}
+	if (!keep)
+	{
+		freep(&sub->data);
+		sub->nb_data = 0;
+	}
+	return keep;
 }

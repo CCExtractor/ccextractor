@@ -520,14 +520,18 @@ void dtvcc_write_scc(dtvcc_writer_ctx *writer, dtvcc_service_decoder *decoder, s
 {
 	dtvcc_tv_screen *tv = decoder->tv;
 
+	// The header must be the first line of the file: write it on the first
+	// screen printed for this service, before any early return.
+	if (tv->cc_count == 1)
+	{
+		dtvcc_write_scc_header(tv, encoder);
+	}
+
 	if (dtvcc_is_screen_empty(tv, encoder))
 		return;
 
 	if (tv->time_ms_show + encoder->subs_delay < 0)
 		return;
-
-	if (tv->cc_count == 2)
-		dtvcc_write_scc_header(tv, encoder);
 
 	char *buf = (char *)encoder->buffer;
 	size_t buf_len;
@@ -738,7 +742,9 @@ void dtvcc_writer_output(dtvcc_writer_ctx *writer, dtvcc_service_decoder *decode
 		ccx_common_logging.debug_ftn(CCX_DMT_708, "[CEA-708] "
 							  "dtvcc_writer_output: creating %s\n",
 					     writer->filename);
-		writer->fd = open(writer->filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
+		// Like init_write(): with --append, add to an existing file instead of replacing it
+		int open_mode = ccx_options.enc_cfg.append_mode ? O_APPEND : O_TRUNC;
+		writer->fd = open(writer->filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
 		if (writer->fd == -1)
 		{
 			ccx_common_logging.fatal_ftn(

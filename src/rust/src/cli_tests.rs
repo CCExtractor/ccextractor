@@ -6,17 +6,20 @@ use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 
 use crate::bindings::*;
-use crate::{ccx_options, ccxr_parse_parameters, tlt_config};
+use crate::{ccx_options, ccxr_parse_parameters, tlt_config, usercolor_rgb};
 
 /// `ccxr_parse_parameters` writes to global C state, so these tests must not run concurrently.
-static PARSE_LOCK: Mutex<()> = Mutex::new(());
+/// Other tests that change `ccx_options` take this lock too.
+pub(crate) static PARSE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Value of `CCX_DMT_DECODER_608` in ccx_common_constants.h
 const CCX_DMT_DECODER_608: i64 = 0x10;
 
 /// Run `args` (without the program name) the way `main()` does, and return the exit code and
 /// copies of the C options and teletext config it produced.
-fn parse_to_c(args: &[&str]) -> (i32, ccx_s_options, ccx_s_teletext_config) {
+fn parse_to_c_with_usercolor(
+    args: &[&str],
+) -> (i32, ccx_s_options, ccx_s_teletext_config, [u8; 8]) {
     let _guard = PARSE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let arguments: Vec<CString> = std::iter::once(&"ccextractor")
         .chain(args.iter())
@@ -33,13 +36,20 @@ fn parse_to_c(args: &[&str]) -> (i32, ccx_s_options, ccx_s_teletext_config) {
         // calls may still point to them.
         ccx_options = std::mem::zeroed();
         tlt_config = std::mem::zeroed();
+        usercolor_rgb = [0; 8];
         let code = ccxr_parse_parameters(argv.len() as _, argv.as_mut_ptr());
         (
             code,
             std::ptr::read(&raw const ccx_options),
             std::ptr::read(&raw const tlt_config),
+            std::ptr::read(&raw const usercolor_rgb),
         )
     }
+}
+
+fn parse_to_c(args: &[&str]) -> (i32, ccx_s_options, ccx_s_teletext_config) {
+    let (code, options, teletext, _) = parse_to_c_with_usercolor(args);
+    (code, options, teletext)
 }
 
 /// The C string `ptr` points to, or `None` if it is null.
@@ -167,6 +177,39 @@ fn cases() -> Vec<Case> {
         case(&[&["--mkv"], &["-mkv"]], |o, _| {
             o.demux_cfg.auto_stream == ccx_stream_mode_enum_CCX_SM_MKV as _
         }),
+        case(
+            &[
+                &["--datastreamtype", "0x24"],
+                &["--datastreamtype=0x24"],
+                &["--datastreamtype", "36"],
+                &["-datastreamtype", "0x24"],
+            ],
+            |o, _| o.demux_cfg.ts_datastreamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_HEVC as _,
+        ),
+        case(
+            &[&["--datastreamtype", "0x02"], &["--datastreamtype", "2"]],
+            |o, _| {
+                o.demux_cfg.ts_datastreamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_MPEG2 as _
+            },
+        ),
+        case(
+            &[
+                &["--streamtype", "0x24"],
+                &["--streamtype=0x24"],
+                &["--streamtype", "36"],
+                &["-streamtype", "0x24"],
+            ],
+            |o, _| {
+                o.demux_cfg.ts_forced_streamtype == ccx_stream_type_CCX_STREAM_TYPE_VIDEO_HEVC as _
+            },
+        ),
+        case(
+            &[&["--streamtype", "0x06"], &["--streamtype", "6"]],
+            |o, _| {
+                o.demux_cfg.ts_forced_streamtype
+                    == ccx_stream_type_CCX_STREAM_TYPE_PRIVATE_MPEG2 as _
+            },
+        ),
         case(&[&["--null-terminated"]], |o, _| {
             o.enc_cfg.frame_terminator_0 == 1
         }),
@@ -205,12 +248,24 @@ fn cases() -> Vec<Case> {
                 && c_string(o.udpaddr).as_deref() == Some("239.1.1.1")
                 && o.udpport == 5001
         }),
+        case(
+            &[&["--defaultcolor", "#FF0000"], &["-dc", "#FF0000"]],
+            |o, _| o.settings_608.default_color == ccx_decoder_608_color_code_COL_USERDEFINED as _,
+        ),
         // TCP input is always CCExtractor's binary format (RCWT)
         case_without_input_file(&[&["--tcp", "7311"], &["-tcp", "7311"]], |o, _| {
             o.input_source == ccx_datasource_CCX_DS_TCP as _
                 && c_string(o.tcpport).as_deref() == Some("7311")
                 && o.demux_cfg.auto_stream == ccx_stream_mode_enum_CCX_SM_RCWT as _
         }),
+        case(
+            &[&["--sendto", "127.0.0.1", "--sendto-port", "3000"]],
+            |o, _| {
+                o.send_to_srv != 0
+                    && c_string(o.srv_addr).as_deref() == Some("127.0.0.1")
+                    && c_string(o.srv_port).as_deref() == Some("3000")
+            },
+        ),
     ]
 }
 
@@ -243,6 +298,22 @@ fn test_each_parse_starts_fresh() {
     let (code, options, _) = parse_to_c(&["input.ts", "--sentencecap"]);
     assert_eq!(code, 0);
     assert_eq!(options.enc_cfg.sentence_cap, 1);
+}
+
+#[test]
+fn test_defaultcolor_sets_usercolor_rgb() {
+    for (spelling, expected) in [
+        (["input.ts", "--defaultcolor", "#FF0000"], b"#FF0000\0"),
+        (["input.ts", "-dc", "#00FF00"], b"#00FF00\0"),
+    ] {
+        let (code, options, _, rgb) = parse_to_c_with_usercolor(&spelling);
+        assert_eq!(code, 0, "{:?} was rejected", spelling);
+        assert_eq!(
+            options.settings_608.default_color,
+            ccx_decoder_608_color_code_COL_USERDEFINED as _
+        );
+        assert_eq!(&rgb, expected);
+    }
 }
 
 #[test]
@@ -287,8 +358,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "segmentonkeyonly",
     // Network support
     "src",
-    "sendto",
-    "sendto-port",
     "tcp-password",
     "tcp-description",
     // Options that affect what will be processed
@@ -320,8 +389,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "multiprogram",
     "list-tracks",
     "datapid",
-    "datastreamtype",
-    "streamtype",
     "hauppauge",
     "mp4vidtrack",
     "no-autotimeref",
@@ -346,7 +413,6 @@ const UNTESTED_OPTIONS: &[&str] = &[
     "no-htmlescape",
     "no-typesetting",
     "trim",
-    "defaultcolor",
     "capfile",
     "kf",
     "profanity-file",

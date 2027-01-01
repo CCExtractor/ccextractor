@@ -621,6 +621,12 @@ static int init_output_ctx(struct encoder_ctx *ctx, struct encoder_cfg *cfg)
 	if (!ctx->out)
 		return -1;
 	memset(ctx->out, 0, sizeof(struct ccx_s_write) * nb_lang);
+	// No file is opened when only CEA-708 services are extracted (-svc
+	// without -1/-2/-12). Mark that with -1, not 0, which is stdin.
+	for (int i = 0; i < nb_lang; i++)
+	{
+		ctx->out[i].fh = -1;
+	}
 	ctx->nb_out = nb_lang;
 	ctx->keep_output_closed = cfg->keep_output_closed;
 	ctx->force_flush = cfg->force_flush;
@@ -757,20 +763,77 @@ static int init_output_ctx(struct encoder_ctx *ctx, struct encoder_cfg *cfg)
 	return EXIT_OK;
 }
 
+static struct encoder_output_state get_output_state(const struct encoder_ctx *ctx)
+{
+	struct encoder_output_state state = {
+	    .srt_counter = ctx->srt_counter,
+	    .wrote_webvtt_header = ctx->wrote_webvtt_header,
+	    .wrote_ccd_channel_header = ctx->wrote_ccd_channel_header,
+	    .startcredits_displayed = ctx->startcredits_displayed,
+	    .new_sentence = ctx->new_sentence,
+	    .last_displayed_subs_ms = ctx->last_displayed_subs_ms,
+	    .scc_last_transmission_end = ctx->scc_last_transmission_end,
+	    .scc_last_display_end = ctx->scc_last_display_end,
+	};
+	return state;
+}
+
+static void set_output_state(struct encoder_ctx *ctx, const struct encoder_output_state *state)
+{
+	ctx->srt_counter = state->srt_counter;
+	ctx->wrote_webvtt_header = state->wrote_webvtt_header;
+	ctx->wrote_ccd_channel_header = state->wrote_ccd_channel_header;
+	ctx->startcredits_displayed = state->startcredits_displayed;
+	ctx->new_sentence = state->new_sentence;
+	ctx->last_displayed_subs_ms = state->last_displayed_subs_ms;
+	ctx->scc_last_transmission_end = state->scc_last_transmission_end;
+	ctx->scc_last_display_end = state->scc_last_display_end;
+}
+
+// The writers use ctx->out, so point it at the field 2 file while that file is written.
+// Every call must be followed by end_field_2_output().
+static struct encoder_output_state begin_field_2_output(struct encoder_ctx *ctx)
+{
+	struct encoder_output_state field_1_state = get_output_state(ctx);
+	set_output_state(ctx, &ctx->field_2_state);
+	ctx->out++;
+	return field_1_state;
+}
+
+static void end_field_2_output(struct encoder_ctx *ctx, const struct encoder_output_state *field_1_state)
+{
+	ctx->out--;
+	ctx->field_2_state = get_output_state(ctx);
+	set_output_state(ctx, field_1_state);
+}
+
+static void finish_output(struct encoder_ctx *ctx, LLONG current_fts)
+{
+	if (ctx->out->fh == -1)
+	{
+		return; // No file was opened, so there is nothing to finish
+	}
+	if (ctx->end_credits_text != NULL)
+	{
+		try_to_add_end_credits(ctx, ctx->out, current_fts);
+	}
+	write_subtitle_file_footer(ctx, ctx->out);
+}
+
 /**
  * @param current_fts used while calculating window for end credits
  */
 void dinit_encoder(struct encoder_ctx **arg, LLONG current_fts)
 {
 	struct encoder_ctx *ctx = *arg;
-	int i;
 	if (!ctx)
 		return;
-	for (i = 0; i < ctx->nb_out; i++)
+	finish_output(ctx, current_fts);
+	if (ctx->nb_out == 2)
 	{
-		if (ctx->end_credits_text != NULL)
-			try_to_add_end_credits(ctx, ctx->out + i, current_fts);
-		write_subtitle_file_footer(ctx, ctx->out + i);
+		struct encoder_output_state field_1_state = begin_field_2_output(ctx);
+		finish_output(ctx, current_fts);
+		end_field_2_output(ctx, &field_1_state);
 	}
 
 	// Clean up teletext multi-page output files (issue #665)
@@ -895,6 +958,7 @@ struct encoder_ctx *init_encoder(struct encoder_cfg *opt)
 	ctx->endcreditsforatmost = opt->endcreditsforatmost;
 
 	ctx->new_sentence = 1; // Capitalize next letter?
+	ctx->field_2_state.new_sentence = 1;
 	if (opt->line_terminator_lf)
 		ctx->encoded_crlf_length = encode_line(ctx, ctx->encoded_crlf, (unsigned char *)"\n");
 	else
@@ -914,7 +978,15 @@ struct encoder_ctx *init_encoder(struct encoder_cfg *opt)
 	}
 
 	for (i = 0; i < ctx->nb_out; i++)
+	{
+		// Skip outputs with no file, except -sendto, which sends the
+		// RCWT header over the network.
+		if (ctx->out[i].fh == -1 && !ctx->send_to_srv)
+		{
+			continue;
+		}
 		write_subtitle_file_header(ctx, ctx->out + i);
+	}
 
 	ctx->dtvcc_extract = opt->dtvcc_extract;
 
@@ -1057,6 +1129,13 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 					data->end_time += utc_refvalue * 1000;
 				}
 
+				int use_field_2_output = context->nb_out == 2 && data->my_field == 2;
+				struct encoder_output_state field_1_state;
+				if (use_field_2_output)
+				{
+					field_1_state = begin_field_2_output(context);
+				}
+
 				for (int i = 0; i < CCX_DECODER_608_SCREEN_ROWS; ++i)
 					correct_spelling_and_censor_words(context, data->characters[i], CCX_DECODER_608_SCREEN_WIDTH);
 
@@ -1123,6 +1202,11 @@ int encode_sub(struct encoder_ctx *context, struct cc_subtitle *sub)
 				}
 				if (wrote_something)
 					context->last_displayed_subs_ms = data->end_time;
+
+				if (use_field_2_output)
+				{
+					end_field_2_output(context, &field_1_state);
+				}
 
 				if (context->gui_mode_reports)
 					write_cc_buffer_to_gui(sub->data, context);
@@ -1407,7 +1491,9 @@ void switch_output_file(struct lib_ccx_ctx *ctx, struct encoder_ctx *enc_ctx, in
 	if (basename != NULL)
 	{
 		enc_ctx->out->filename = create_outfilename(basename, suffix, ext);
-		enc_ctx->out->fh = open(enc_ctx->out->filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
+		// Like init_write(): with --append, add to an existing file instead of replacing it
+		int open_mode = enc_ctx->out->append_mode ? O_APPEND : O_TRUNC;
+		enc_ctx->out->fh = open(enc_ctx->out->filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
 		free(basename);
 	}
 
@@ -1499,7 +1585,10 @@ struct ccx_s_write *get_teletext_output(struct encoder_ctx *ctx, uint16_t telete
 
 	// Open the file
 	new_out->filename = filename;
-	new_out->fh = open(filename, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
+	// Like init_write(): with --append, add to an existing file instead of replacing it
+	new_out->append_mode = ccx_options.enc_cfg.append_mode;
+	int open_mode = new_out->append_mode ? O_APPEND : O_TRUNC;
+	new_out->fh = open(filename, O_RDWR | O_CREAT | open_mode | O_BINARY, S_IREAD | S_IWRITE);
 	if (new_out->fh == -1)
 	{
 		mprint("Error: Failed to open output file %s: %s\n", filename, strerror(errno));

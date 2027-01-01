@@ -269,6 +269,21 @@ pub unsafe fn processmp4_rust(ctx: *mut lib_ccx_ctx, path: &CStr, sub: *mut cc_s
     );
     mprint_text(summary.as_ptr() as *const c_char);
 
+    // Same precedence as the GPAC path (mp4.c): a dedicated caption track wins
+    // over captions carried in the video, unless --mp4vidtrack asks for the video.
+    let mp4vidtrack = (*ctx).mp4_cfg.mp4vidtrack() != 0;
+    let has_caption_track = tracks.iter().any(|t| {
+        matches!(
+            t.track_type,
+            TrackType::Cea608 | TrackType::Cea708 | TrackType::Tx3g
+        )
+    });
+    tracks.retain(|t| match t.track_type {
+        TrackType::AvcH264 | TrackType::HevcH265 => !has_caption_track || mp4vidtrack,
+        TrackType::Cea608 | TrackType::Cea708 | TrackType::Tx3g => !(avc_count > 0 && mp4vidtrack),
+        TrackType::DvdSub => true,
+    });
+
     if tracks.is_empty() {
         let msg = b"No processable tracks found\n\0";
         mprint_text(msg.as_ptr() as *const c_char);
@@ -545,6 +560,17 @@ pub unsafe fn processmp4_rust(ctx: *mut lib_ccx_ctx, path: &CStr, sub: *mut cc_s
     }
 
     (*ctx).freport.mp4_cc_track_cnt = cc_count as u32;
+
+    // Captions carried in the video (H.264/HEVC SEI) never set mp4_ret above;
+    // count them the way general_loop does.
+    let dec_ctx = update_decoder_list(ctx);
+    if mp4_ret == 0
+        && ((*enc_ctx).srt_counter > 0
+            || (*enc_ctx).cea_708_counter > 0
+            || (*dec_ctx).saw_caption_block != 0)
+    {
+        mp4_ret = 1;
+    }
 
     mp4_ret
 }

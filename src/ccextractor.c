@@ -155,11 +155,13 @@ int start_ccx()
 		// Also true for bin formats, but -nosync might have created a
 		// broken timeline for debug purposes.
 		// Disable too in MP4, specs doesn't say that there can't be a jump
+		// SCC timecodes are the timeline: pauses longer than the sync limit are normal
 		switch (stream_mode)
 		{
 			case CCX_SM_MCPOODLESRAW:
 			case CCX_SM_RCWT:
 			case CCX_SM_MP4:
+			case CCX_SM_SCC:
 #ifdef WTV_DEBUG
 			case CCX_SM_HEX_DUMP:
 #endif
@@ -255,7 +257,8 @@ int start_ccx()
 #endif
 				if (ccx_options.print_file_reports)
 					print_file_report(ctx);
-				if (!ret)
+				// Negative values are errors (the file couldn't be opened or read), not captions
+				if (!ret && tmp > 0)
 					ret = tmp;
 				break;
 			case CCX_SM_MKV:
@@ -418,10 +421,21 @@ int start_ccx()
 		curl_easy_cleanup(curl);
 	curl_global_cleanup();
 #endif
-	dinit_libraries(&ctx);
+	// Subtitles were found but not one line could be written in the requested
+	// output format, which is not a successful run. The decision is taken in
+	// dinit_libraries(): tearing the decoders down can still flush a pending
+	// subtitle and write it, and the encoders are freed after that flush.
+	int nothing_written = dinit_libraries(&ctx);
 
-	if (!ret)
+	if (nothing_written)
+	{
+		mprint("\nNo captions could be written in the requested output format.\n");
+		ret = 0;
+	}
+	else if (!ret)
+	{
 		mprint("\nNo captions were found in input.\n");
+	}
 
 	print_end_msg();
 

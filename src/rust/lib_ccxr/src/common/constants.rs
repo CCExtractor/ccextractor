@@ -220,6 +220,7 @@ pub enum StreamType {
     AudioAac = 0x0f,
     VideoMpeg4 = 0x10,
     VideoH264 = 0x1b,
+    VideoHevc = 0x24,
     PrivateUserMpeg2 = 0x80,
     AudioAc3 = 0x81,
     AudioHdmvDts = 0x82,
@@ -647,5 +648,16 @@ impl Language {
 impl PartialEq for BufferdataType {
     fn eq(&self, other: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StreamType;
+
+    #[test]
+    fn test_stream_type_hevc_from_repr() {
+        assert_eq!(StreamType::from_repr(0x24), Some(StreamType::VideoHevc));
+        assert_eq!(StreamType::VideoHevc as u32, 0x24);
     }
 }
