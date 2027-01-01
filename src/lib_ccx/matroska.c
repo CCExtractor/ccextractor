@@ -8,27 +8,6 @@
 #include "dvb_subtitle_decoder.h"
 #include "vobsub_decoder.h"
 
-char *matroska_track_text_subtitle_id_strings[] = {
-    "S_TEXT/UTF8",
-    "S_TEXT/SSA",
-    "S_TEXT/ASS",
-    "S_TEXT/USF",
-    "S_TEXT/WEBVTT",
-    "S_IMAGE/BMP",
-    "S_VOBSUB",
-    "S_KATE"};
-
-char *matroska_track_text_subtitle_id_extensions[] = {
-    "srt", "ssa", "ass",
-    "usf", "vtt", "bmp",
-    "idx", "kate", NULL // Unknown/sentinel
-};
-
-char *avc_codec_id = "V_MPEG4/ISO/AVC";
-char *hevc_codec_id = "V_MPEGH/ISO/HEVC";
-char *mpeg2_codec_id = "V_MPEG2";
-char *dvb_codec_id = "S_DVBSUB";
-
 void skip_bytes(FILE *file, ULLONG n)
 {
 	FSEEK(file, n, SEEK_CUR);
@@ -57,12 +36,16 @@ UBYTE *read_byte_block(FILE *file, ULLONG n)
 char *read_bytes_signed(FILE *file, ULLONG n)
 {
 	if (n > (ULLONG)SIZE_MAX - 1)
-		fatal(1, "In read_bytes_signed: block size too large.");
+	{
+		fatal(EXIT_READ_ERROR, "In read_bytes_signed: block size too large.");
+	}
 	char *buffer = malloc((size_t)n + 1);
 	if (buffer == NULL)
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In read_bytes_signed: Out of memory.");
 	if (fread(buffer, 1, (size_t)n, file) != (size_t)n)
-		fatal(1, "reading from file");
+	{
+		fatal(EXIT_READ_ERROR, "reading from file");
+	}
 	buffer[n] = 0;
 	return buffer;
 }
@@ -349,7 +332,9 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
 	if (len > ULLONG_MAX - pos)
+	{
 		return NULL;
+	}
 	ULLONG block_end = pos + len;
 	ULLONG track_number = read_vint_length(file); // track number is length, not int
 
@@ -359,8 +344,6 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 		set_bytes(file, block_end);
 		return NULL;
 	}
-	mkv_ctx->block_index = sub_track_index;
-
 	ULLONG timestamp = read_block_timestamp(file, cluster_timecode);
 
 	mkv_read_byte(file); // skip one byte
@@ -449,6 +432,7 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 			  (int)(mkv_ctx->current_second / 60),
 			  (int)(mkv_ctx->current_second % 60));
 
+	mkv_ctx->block_index = sub_track_index;
 	return sentence;
 }
 
@@ -458,7 +442,9 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block_additions(
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
 	if (len > ULLONG_MAX - pos)
+	{
 		return NULL;
+	}
 	ULLONG block_end = pos + len;
 
 	// gets WebVTT track
@@ -746,7 +732,9 @@ void parse_simple_block(struct matroska_ctx *mkv_ctx, ULLONG frame_timestamp)
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
 	if (len > ULLONG_MAX - pos)
+	{
 		return;
+	}
 	ULLONG block_end = pos + len;
 
 	ULLONG track = read_vint_length(file);
