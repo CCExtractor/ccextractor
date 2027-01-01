@@ -92,7 +92,10 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 		}
 		write_wrapped(context->out->fh, el, u);
 		if (begin + strlen((const char *)begin) + 1 < unescaped + pos_w)
-			write_wrapped(context->out->fh, "\\N", 2);
+		{
+			unsigned int sep = encode_line(context, el, (unsigned char *)"\\N");
+			write_wrapped(context->out->fh, el, sep);
+		}
 		begin += strlen((const char *)begin) + 1;
 	}
 
