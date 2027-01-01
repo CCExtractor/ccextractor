@@ -35,11 +35,17 @@ UBYTE *read_byte_block(FILE *file, ULLONG n)
 
 char *read_bytes_signed(FILE *file, ULLONG n)
 {
-	char *buffer = malloc((size_t)(sizeof(UBYTE) * (n + 1)));
+	if (n > (ULLONG)SIZE_MAX - 1)
+	{
+		fatal(EXIT_READ_ERROR, "In read_bytes_signed: block size too large.");
+	}
+	char *buffer = malloc((size_t)n + 1);
 	if (buffer == NULL)
 		fatal(EXIT_NOT_ENOUGH_MEMORY, "In read_bytes_signed: Out of memory.");
-	if (fread(buffer, 1, (size_t)n, file) != n)
-		fatal(1, "reading from file");
+	if (fread(buffer, 1, (size_t)n, file) != (size_t)n)
+	{
+		fatal(EXIT_READ_ERROR, "reading from file");
+	}
 	buffer[n] = 0;
 	return buffer;
 }
@@ -325,21 +331,31 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 	FILE *file = mkv_ctx->file;
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
+	if (len > ULLONG_MAX - pos)
+	{
+		return NULL;
+	}
+	ULLONG block_end = pos + len;
 	ULLONG track_number = read_vint_length(file); // track number is length, not int
 
 	int sub_track_index = find_sub_track_index(mkv_ctx, track_number);
 	if (sub_track_index == -1)
 	{
-		set_bytes(file, pos + len);
+		set_bytes(file, block_end);
 		return NULL;
 	}
-	mkv_ctx->block_index = sub_track_index;
-
 	ULLONG timestamp = read_block_timestamp(file, cluster_timecode);
 
 	mkv_read_byte(file); // skip one byte
 
-	ULLONG size = pos + len - get_current_byte(file);
+	ULLONG current = get_current_byte(file);
+	if (current > block_end)
+	{
+		// Malformed Block: the header extends past the declared payload length.
+		set_bytes(file, block_end);
+		return NULL;
+	}
+	ULLONG size = block_end - current;
 	char *message = read_bytes_signed(file, size);
 	struct matroska_sub_track *track = mkv_ctx->sub_tracks[sub_track_index];
 
@@ -416,6 +432,7 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 			  (int)(mkv_ctx->current_second / 60),
 			  (int)(mkv_ctx->current_second % 60));
 
+	mkv_ctx->block_index = sub_track_index;
 	return sentence;
 }
 
@@ -424,12 +441,17 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block_additions(
 	FILE *file = mkv_ctx->file;
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
+	if (len > ULLONG_MAX - pos)
+	{
+		return NULL;
+	}
+	ULLONG block_end = pos + len;
 
 	// gets WebVTT track
 	int sub_track_index = mkv_ctx->block_index;
 	if (sub_track_index == 0)
 	{
-		set_bytes(file, pos + len);
+		set_bytes(file, block_end);
 		return NULL;
 	}
 	struct matroska_sub_track *track = mkv_ctx->sub_tracks[sub_track_index];
@@ -437,7 +459,14 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block_additions(
 	for (int i = 0; i < 4; i++) // skip four bytes
 		mkv_read_byte(file);
 
-	ULLONG size = pos + len - get_current_byte(file);
+	ULLONG payload_start = get_current_byte(file);
+	if (payload_start > block_end)
+	{
+		// Malformed BlockAdditions: its header extends past the payload length.
+		set_bytes(file, block_end);
+		return NULL;
+	}
+	ULLONG size = block_end - payload_start;
 	char *message = read_bytes_signed(file, size);
 
 	// parses message into block addition
@@ -702,6 +731,11 @@ void parse_simple_block(struct matroska_ctx *mkv_ctx, ULLONG frame_timestamp)
 	struct matroska_avc_frame frame;
 	ULLONG len = read_vint_length(file);
 	ULLONG pos = get_current_byte(file);
+	if (len > ULLONG_MAX - pos)
+	{
+		return;
+	}
+	ULLONG block_end = pos + len;
 
 	ULLONG track = read_vint_length(file);
 
@@ -713,15 +747,23 @@ void parse_simple_block(struct matroska_ctx *mkv_ctx, ULLONG frame_timestamp)
 	if (!is_avc && !is_hevc && !is_mpeg2)
 	{
 		// Skip everything except AVC/HEVC tracks
-		set_bytes(file, pos + len);
+		set_bytes(file, block_end);
 		return;
 	}
 
 	ULLONG timestamp = read_block_timestamp(file, frame_timestamp);
 	mkv_read_byte(file); // skip flags byte
 
+	ULLONG current = get_current_byte(file);
+	if (current > block_end)
+	{
+		// Malformed SimpleBlock: the header extends past the declared payload length.
+		set_bytes(file, block_end);
+		return;
+	}
+
 	// Construct the frame
-	frame.len = pos + len - get_current_byte(file);
+	frame.len = block_end - current;
 	frame.data = read_byte_block(file, frame.len);
 	frame.FTS = timestamp;
 
