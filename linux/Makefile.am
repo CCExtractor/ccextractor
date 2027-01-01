@@ -311,6 +311,7 @@ endif
 
 if OCR_IS_ENABLED
 ccextractor_CFLAGS += -DENABLE_OCR -DPN3G_NO_CONFIG_H
+HARDSUBX_FEATURE_RUST += --features "enable_ocr"
 LEPT_LIB = ${lept_LIBS}
 LEPT_CPPFLAG = ${lept_CFLAGS}
 

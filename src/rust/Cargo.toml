@@ -52,8 +52,9 @@ enable_ffmpeg = []
 enable_mp4_ffmpeg = ["rsmpeg"]
 with_libcurl = []
 
+enable_ocr = []
 # hardsubx_ocr enables OCR and the platform-appropriate rsmpeg
-hardsubx_ocr = ["rsmpeg", "tesseract-sys", "leptonica-sys"]
+hardsubx_ocr = ["enable_ocr", "rsmpeg", "tesseract-sys", "leptonica-sys"]
 sanity_check = []
 
 [profile.release-with-debug]

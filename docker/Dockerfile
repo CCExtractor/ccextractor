@@ -112,13 +112,13 @@ WORKDIR /root/ccextractor/linux
 RUN ./pre-build.sh
 
 # Build Rust library with appropriate features
-RUN if [ "$BUILD_TYPE" = "hardsubx" ]; then \
-        cd ../src/rust && \
-        CARGO_TARGET_DIR=../../linux/rust cargo build --release --features hardsubx_ocr; \
-    else \
-        cd ../src/rust && \
-        CARGO_TARGET_DIR=../../linux/rust cargo build --release; \
-    fi
+RUN cd ../src/rust && \
+    case "$BUILD_TYPE" in \
+        hardsubx) F="--features hardsubx_ocr" ;; \
+        minimal) F="" ;; \
+        *) F="--features enable_ocr" ;; \
+    esac && \
+    CARGO_TARGET_DIR=../../linux/rust cargo build --release $F
 
 RUN cp rust/release/libccx_rust.a ./libccx_rust.a
 

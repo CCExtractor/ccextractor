@@ -32,6 +32,7 @@ fn main() {
         "decode_vbi",
         "write_spumux_footer",
         "write_spumux_header",
+        "get_decoder_line_encoded",
     ]);
 
     #[cfg(feature = "hardsubx_ocr")]
@@ -68,6 +69,7 @@ fn main() {
         "lib_ccx_ctx",
         "bitstream",
         "cc_subtitle",
+        "cc_bitmap",
         "ccx_output_format",
         "ccx_boundary_time",
         "gop_time_code",
@@ -117,6 +119,13 @@ fn main() {
                 }
             }
         }
+    }
+
+    builder = builder.allowlist_var("SUB_EOD_MARKER");
+
+    #[cfg(feature = "enable_ocr")]
+    {
+        builder = builder.clang_arg("-DENABLE_OCR");
     }
 
     // enable hardsubx if and only if the feature is on
