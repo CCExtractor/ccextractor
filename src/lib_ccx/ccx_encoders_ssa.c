@@ -64,6 +64,14 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 			unescaped[pos_w] = 0;
 			pos_r += 2;
 		}
+		else if (string[pos_r] == '\n' || string[pos_r] == '\r')
+		{
+			unescaped[pos_w] = 0;
+			// Treat \r\n as a single line break
+			if (string[pos_r] == '\r' && pos_r + 1 < len && string[pos_r + 1] == '\n')
+				pos_r++;
+			pos_r++;
+		}
 		else
 		{
 			unescaped[pos_w] = string[pos_r];
@@ -83,7 +91,11 @@ int write_stringz_as_ssa(char *string, struct encoder_ctx *context, LLONG ms_sta
 			dbg_print(CCX_DMT_DECODER_608, "%s\n", context->subline);
 		}
 		write_wrapped(context->out->fh, el, u);
-		write_wrapped(context->out->fh, "\\N", 2);
+		if (begin + strlen((const char *)begin) + 1 < unescaped + pos_w)
+		{
+			unsigned int sep = encode_line(context, el, (unsigned char *)"\\N");
+			write_wrapped(context->out->fh, el, sep);
+		}
 		begin += strlen((const char *)begin) + 1;
 	}
 
