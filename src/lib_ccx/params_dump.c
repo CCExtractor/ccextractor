@@ -518,8 +518,7 @@ void print_file_report_json(struct lib_ccx_ctx *ctx)
 		       (program_ci && get_sib_stream_by_type(program_ci, CCX_CODEC_DVB)) ? "true" : "false");
 		printf("        \"teletext\": %s,\n",
 		       (program_ci && get_sib_stream_by_type(program_ci, CCX_CODEC_TELETEXT)) ? "true" : "false");
-		printf("        \"atsc_closed_caption\": %s\n",
-		       (program_ci && get_sib_stream_by_type(program_ci, CCX_CODEC_ATSC_CC)) ? "true" : "false");
+		printf("        \"atsc_closed_caption\": %s\n", (has_608 || has_708) ? "true" : "false");
 		printf("      },\n");
 
 		/* Teletext seen pages */
@@ -765,6 +764,14 @@ void print_file_report(struct lib_ccx_ctx *ctx)
 
 		printf("ATSC Closed Caption: ");
 		info = get_sib_stream_by_type(program, CCX_CODEC_ATSC_CC);
+		// Every video stream is registered as ATSC_CC because 608/708 can ride inside it,
+		// so only say Yes when 608 or 708 data was actually found
+		if (info)
+		{
+			dec_ctx = update_decoder_list_cinfo(ctx, info);
+			if (!dec_ctx || !(dec_ctx->cc_stats[0] || dec_ctx->cc_stats[1] || dec_ctx->cc_stats[2] || dec_ctx->cc_stats[3]))
+				info = NULL;
+		}
 		if (info)
 		{
 			printf("Yes\n");
