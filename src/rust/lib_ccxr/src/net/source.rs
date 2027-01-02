@@ -10,6 +10,7 @@ use std::net::{
     IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs,
     UdpSocket,
 };
+use std::time::Duration;
 
 /// An enum of configuration parameters to construct [`RecvSource`].
 #[derive(Copy, Clone, Debug)]
@@ -87,28 +88,50 @@ impl BlockStream for RecvSource {
                 source,
                 address,
             } => {
-                if cfg!(target_os = "windows") {
-                    socket.recv(buf)
-                } else {
-                    let should_check_source = address.is_multicast() && source.is_some();
-                    if should_check_source {
-                        loop {
-                            if let Ok((size, src_addr)) = socket.recv_from(buf) {
-                                if src_addr.ip() == source.unwrap() {
-                                    return Ok(size);
-                                }
+                let should_check_source =
+                    !cfg!(target_os = "windows") && address.is_multicast() && source.is_some();
+                let result = if should_check_source {
+                    loop {
+                        match socket.recv_from(buf) {
+                            Ok((size, src_addr)) if src_addr.ip() == source.unwrap() => {
+                                break Ok(size)
                             }
+                            Err(e) if is_timeout(&e) => break Err(e),
+                            // Unwanted packets must not keep the caller from checking its deadline.
+                            Ok(_) if matches!(socket.read_timeout(), Ok(Some(_))) => break Ok(0),
+                            _ => {}
                         }
-                    } else {
-                        socket.recv(buf)
                     }
+                } else {
+                    socket.recv(buf)
+                };
+                // A read timeout (only set for --stream N) means no data yet, not an error.
+                match result {
+                    Err(e) if is_timeout(&e) => Ok(0),
+                    r => r,
                 }
             }
         }
     }
 }
 
+fn is_timeout(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
 impl RecvSource {
+    /// Set a read timeout on a UDP source so a read with no incoming data returns 0 bytes
+    /// instead of blocking forever. Has no effect on a TCP source.
+    pub fn set_udp_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match &self.socket {
+            SourceSocket::Udp { socket, .. } => socket.set_read_timeout(timeout),
+            SourceSocket::Tcp(_) => Ok(()),
+        }
+    }
+
     /// Create a new [`RecvSource`] from the configuration parameters of [`RecvSourceConfig`].
     ///
     /// Note: This method attempts to create a server. It does not return a [`Result`]. When
@@ -411,5 +434,60 @@ fn check_password(socket: &mut RecvSource, password: Option<&str>) -> bool {
         let _ = socket.send_block(&Block::password(""));
 
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::util::log::*;
+
+    #[test]
+    fn udp_read_timeout_returns_no_data() {
+        let mask = DebugMessageMask::new(DebugMessageFlag::empty(), DebugMessageFlag::empty());
+        let _ = set_logger(CCExtractorLogger::new(OutputTarget::Quiet, mask, false));
+        let mut source = RecvSource::new(RecvSourceConfig::Udp {
+            source: None,
+            address: Some("127.0.0.1"),
+            port: 0,
+        });
+        source
+            .set_udp_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let mut buf = [0u8; 16];
+        assert_eq!(source.recv(&mut buf).unwrap(), 0);
+    }
+
+    // Windows doesn't check the packet source.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn udp_wrong_source_packets_do_not_block_the_timeout() {
+        use std::sync::mpsc;
+
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let target = socket.local_addr().unwrap();
+        let mut source = RecvSource {
+            socket: SourceSocket::Udp {
+                socket,
+                source: Some(Ipv4Addr::new(192, 0, 2, 1)),
+                address: Ipv4Addr::new(232, 1, 1, 1),
+            },
+            last_ping: Timestamp::from_millis(0),
+        };
+        source
+            .set_udp_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+
+        // Packets from 127.0.0.1, not the wanted source, arrive faster than the read timeout.
+        std::thread::spawn(move || {
+            let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+            for _ in 0..300 {
+                let _ = sender.send_to(b"x", target);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || tx.send(source.recv(&mut [0u8; 16]).unwrap()));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(0));
     }
 }

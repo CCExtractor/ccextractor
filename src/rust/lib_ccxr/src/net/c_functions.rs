@@ -89,11 +89,24 @@ pub fn start_tcp_srv(port: Option<u16>, pwd: Option<&'static str>) {
 }
 
 /// Rust equivalent for `start_udp_srv` function in C. Uses Rust-native types as input and output.
-pub fn start_udp_srv(src: Option<&'static str>, addr: Option<&'static str>, port: u16) {
-    let mut recv_source = SOURCE.write().unwrap();
-    *recv_source = Some(RecvSource::new(RecvSourceConfig::Udp {
+///
+/// `read_timeout` makes reads return 0 bytes when no packet arrives in time, so a caller can
+/// check its own deadline instead of blocking forever.
+pub fn start_udp_srv(
+    src: Option<&'static str>,
+    addr: Option<&'static str>,
+    port: u16,
+    read_timeout: Option<std::time::Duration>,
+) {
+    let source = RecvSource::new(RecvSourceConfig::Udp {
         source: src,
         address: addr,
         port,
-    }));
+    });
+    if source.set_udp_read_timeout(read_timeout).is_err() {
+        crate::util::log::info!(
+            "Unable to set a read timeout on the UDP socket, --stream may not time out\n"
+        );
+    }
+    *SOURCE.write().unwrap() = Some(source);
 }

@@ -273,12 +273,15 @@ pub unsafe fn buffered_read_opt(
     let mut bytes = bytes;
 
     position_sanity_check(ctx);
+    let now_secs = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    };
     if let Some(live_stream) = &ccx_options.live_stream {
         if live_stream.millis() > 0 {
-            seconds = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
+            seconds = now_secs();
         }
     }
     if ccx_options.buffer_input || ctx.filebuffer_pos < ctx.bytesinbuffer {
@@ -445,6 +448,16 @@ pub unsafe fn buffered_read_opt(
                 if i == -1 {
                     fatal!(cause = ExitCause::ReadError; "Error reading input stream!\n");
                 }
+                if i == 0 && ccx_options.input_source == DataSource::Network && seconds != 0 {
+                    // --stream N on UDP: the read already waited up to a second for data. Read
+                    // again until N seconds pass without any; sleeping here instead would let a
+                    // busy stream overflow the socket buffer once data comes back.
+                    let live_secs = ccx_options.live_stream.map_or(0, |t| t.seconds());
+                    if now_secs() <= seconds + live_secs {
+                        continue;
+                    }
+                    ccx_options.live_stream = Some(Timestamp::from_millis(0));
+                }
                 if i == 0 {
                     // If live stream, don't try to switch - acknowledge eof here as it won't
                     // cause a loop end
@@ -467,6 +480,8 @@ pub unsafe fn buffered_read_opt(
                         // buffer as it is; resetting it below would drop them.
                         continue;
                     }
+                } else if ccx_options.input_source == DataSource::Network && seconds != 0 {
+                    seconds = now_secs(); // Data arrived: restart the --stream N countdown
                 }
                 ctx.filebuffer_pos = keep;
                 ctx.bytesinbuffer = i as u32 + keep;
