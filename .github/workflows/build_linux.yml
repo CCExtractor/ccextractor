@@ -13,6 +13,8 @@ on:
     - 'linux/**'
     - 'package_creators/**'
     - 'src/rust/**'
+    - 'tests/**'
+    - 'rust-toolchain.toml'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
@@ -25,6 +27,8 @@ on:
     - 'linux/**'
     - 'package_creators/**'
     - 'src/rust/**'
+    - 'tests/**'
+    - 'rust-toolchain.toml'
 jobs:
   build_shell:
     runs-on: ubuntu-24.04
@@ -103,6 +107,21 @@ jobs:
       working-directory: build
     - name: Display version information
       run: ./build/ccextractor --version
+  sentence_buffer_tests:
+    name: Sentence Buffer tests
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y check libgpac-dev libtesseract-dev libleptonica-dev
+    - name: Configure Sentence Buffer tests
+      run: cmake -S src -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DWITH_SENTENCE_BUFFER_TESTS=ON
+    - name: Build Sentence Buffer test target
+      run: cmake --build build --parallel --target ccx_sentence_buffer_test
+    - name: Run Sentence Buffer tests
+      run: ctest --test-dir build --output-on-failure --no-tests=error -R '^ccx_sentence_buffer$'
   cmake_ffmpeg_mp4:
     runs-on: ubuntu-24.04
     steps:
