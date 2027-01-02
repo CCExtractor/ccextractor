@@ -59,7 +59,7 @@ use std::os::raw::c_ulong;
 use std::os::raw::{c_uchar, c_void};
 use std::{
     collections::HashSet,
-    ffi::CStr,
+    ffi::{CStr, CString},
     io::Write,
     os::raw::{c_char, c_double, c_int, c_uint},
 };
@@ -743,6 +743,67 @@ fn normalize_legacy_args(args: Vec<String>) -> Vec<String> {
     normalized
 }
 
+/// Convert a path to a C string without changing it, or `None` if that is not possible.
+///
+/// Unix paths can contain any bytes, so they are not always valid UTF-8.
+fn path_to_cstring(path: std::path::PathBuf) -> Option<CString> {
+    #[cfg(unix)]
+    let bytes = std::os::unix::ffi::OsStringExt::into_vec(path.into_os_string());
+    #[cfg(not(unix))]
+    let bytes = path.to_str()?;
+    CString::new(bytes).ok()
+}
+
+/// The .AppImage file `exe` was started from, if `exe` is the main program of the AppImage
+/// mounted at `appdir`.
+///
+/// Any program started by an AppImage inherits `APPDIR` and `APPIMAGE`, so they don't prove that
+/// `exe` is part of it. AppRun links to `ccextractor`, which in the OCR builds is a script that
+/// starts `ccextractor.bin` (see linux/build_appimage.sh).
+#[cfg(target_os = "linux")]
+fn appimage_file(
+    exe: &std::path::Path,
+    appdir: Option<std::ffi::OsString>,
+    appimage: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    let main_program = std::path::Path::new(&appdir?).join("AppRun");
+    let main_program = main_program.canonicalize().ok()?;
+    if exe.canonicalize().ok()?.with_extension("") != main_program {
+        return None;
+    }
+    appimage.map(Into::into)
+}
+
+/// Path of the file that was started, for the hash in `--version`.
+fn running_binary() -> Option<std::path::PathBuf> {
+    // When started as `ld-linux.so ./ccextractor`, current_exe() is the loader, while
+    // AT_EXECFN is ccextractor.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::{raw::c_ulong, unix::ffi::OsStrExt};
+        extern "C" {
+            fn getauxval(kind: c_ulong) -> c_ulong;
+        }
+        const AT_EXECFN: c_ulong = 31;
+        let name = unsafe { getauxval(AT_EXECFN) } as *const c_char;
+        if !name.is_null() {
+            let name = unsafe { CStr::from_ptr(name) };
+            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
+            // Users have the .AppImage file, not the binary inside it.
+            let appimage = appimage_file(
+                path,
+                std::env::var_os("APPDIR"),
+                std::env::var_os("APPIMAGE"),
+            );
+            let path = appimage.as_deref().unwrap_or(path);
+            if path.exists() {
+                return Some(path.to_path_buf());
+            }
+        }
+    }
+    std::env::current_exe().ok()
+}
+
 /// # Safety
 /// Safe if argv is a valid pointer
 ///
@@ -782,7 +843,10 @@ pub unsafe extern "C" fn ccxr_parse_parameters(argc: c_int, argv: *mut *mut c_ch
                     return ExitCause::WithHelp.exit_code();
                 }
                 ErrorKind::DisplayVersion => {
-                    version(*argv);
+                    // argv[0] is just "ccextractor" when run from PATH, so hash the
+                    // binary the OS actually loaded.
+                    let exe = running_binary().and_then(path_to_cstring);
+                    version(exe.as_ref().map_or(*argv as *const c_char, |p| p.as_ptr()));
                     return ExitCause::WithHelp.exit_code();
                 }
                 ErrorKind::UnknownArgument => {
@@ -1275,5 +1339,57 @@ mod test {
         assert_eq!(normalize_legacy_option("-".to_string()), "-".to_string());
         // Double dash alone (end of options marker)
         assert_eq!(normalize_legacy_option("--".to_string()), "--".to_string());
+    }
+
+    #[test]
+    fn test_path_to_cstring_utf8() {
+        let path = std::path::PathBuf::from("/opt/caf\u{e9} x/ccextractor");
+        assert_eq!(
+            path_to_cstring(path).unwrap().to_bytes(),
+            "/opt/caf\u{e9} x/ccextractor".as_bytes()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_path_to_cstring_keeps_non_utf8_bytes() {
+        let raw = b"/opt/caf\xe9/ccextractor";
+        let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(raw).into();
+        assert_eq!(path_to_cstring(path).unwrap().to_bytes(), raw);
+    }
+
+    #[test]
+    fn test_running_binary() {
+        assert_eq!(
+            running_binary().unwrap().canonicalize().unwrap(),
+            std::env::current_exe().unwrap().canonicalize().unwrap()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_appimage_file() {
+        let dir = std::env::temp_dir().join(format!("ccx_appimage_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("usr/bin")).unwrap();
+        for name in ["ccextractor", "ccextractor.bin", "other"] {
+            std::fs::write(dir.join("usr/bin").join(name), "").unwrap();
+        }
+        std::os::unix::fs::symlink("usr/bin/ccextractor", dir.join("AppRun")).unwrap();
+        let file = |exe: &str| {
+            appimage_file(
+                &dir.join(exe),
+                Some(dir.clone().into()),
+                Some("/x.AppImage".into()),
+            )
+        };
+        let results = [
+            file("AppRun"),
+            file("usr/bin/ccextractor.bin"),
+            file("usr/bin/other"),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let appimage = Some(std::path::PathBuf::from("/x.AppImage"));
+        assert_eq!(results, [appimage.clone(), appimage, None]);
     }
 }
