@@ -50,26 +50,34 @@ struct vobsub_ctx
 #endif
 };
 
-/* Get 4 bits from buffer for RLE decoding */
-static int vobsub_get_bits(unsigned char *buffer, uint8_t *nextbyte, int *pos, int *m)
+/* Get 4 bits from buffer for RLE decoding.
+ * buf_size bounds the read: if *pos would go out of bounds, treat the
+ * missing data as 0 instead of reading past the end of buffer. */
+static int vobsub_get_bits(unsigned char *buffer, size_t buf_size, uint8_t *nextbyte, int *pos, int *m)
 {
 	int ret;
 	ret = (*nextbyte & 0xf0) >> 4;
 	if (*m == 0)
 		*pos += 1;
+	if (*pos < 0 || (size_t)*pos >= buf_size)
+	{
+		*nextbyte = (uint8_t)(*nextbyte << 4);
+		*m = (*m + 1) % 2;
+		return ret;
+	}
 	*nextbyte = (*nextbyte << 4) | ((*m) ? (buffer[*pos] & 0x0f) : ((buffer[*pos] & 0xf0) >> 4));
 	*m = (*m + 1) % 2;
 	return ret;
 }
 
 /* RLE decode to get run length and color */
-static int vobsub_rle_decode(unsigned char *buffer, int *color, uint8_t *nextbyte, int *pos, int *m)
+static int vobsub_rle_decode(unsigned char *buffer, size_t buf_size, int *color, uint8_t *nextbyte, int *pos, int *m)
 {
 	int val = 4;
-	uint16_t rlen = vobsub_get_bits(buffer, nextbyte, pos, m);
+	uint16_t rlen = vobsub_get_bits(buffer, buf_size, nextbyte, pos, m);
 	while (rlen < val && val <= 0x40)
 	{
-		rlen = (rlen << 4) | vobsub_get_bits(buffer, nextbyte, pos, m);
+		rlen = (rlen << 4) | vobsub_get_bits(buffer, buf_size, nextbyte, pos, m);
 		val = val << 2;
 	}
 	*color = rlen & 0x3;
@@ -117,7 +125,7 @@ static void vobsub_get_bitmap(struct vobsub_ctx *ctx, unsigned char *buffer, siz
 	/* Decode first field (odd lines in interlaced) */
 	while (lineno < (h + 1) / 2 && pos < (int)buf_size)
 	{
-		len = vobsub_rle_decode(buffer, &color, &nextbyte, &pos, &m);
+		len = vobsub_rle_decode(buffer, buf_size, &color, &nextbyte, &pos, &m);
 		if (len > (w - x) || len == 0)
 			len = w - x;
 
@@ -130,7 +138,7 @@ static void vobsub_get_bitmap(struct vobsub_ctx *ctx, unsigned char *buffer, siz
 			buffp += (2 * w); /* Skip 1 line due to interlacing */
 			if ((m == 1))
 			{
-				vobsub_get_bits(buffer, &nextbyte, &pos, &m);
+				vobsub_get_bits(buffer, buf_size, &nextbyte, &pos, &m);
 			}
 		}
 	}
@@ -157,7 +165,7 @@ static void vobsub_get_bitmap(struct vobsub_ctx *ctx, unsigned char *buffer, siz
 
 	while (lineno < h / 2 && pos < (int)buf_size)
 	{
-		len = vobsub_rle_decode(buffer, &color, &nextbyte, &pos, &m);
+		len = vobsub_rle_decode(buffer, buf_size, &color, &nextbyte, &pos, &m);
 		if (len > (w - x) || len == 0)
 			len = w - x;
 
@@ -170,7 +178,7 @@ static void vobsub_get_bitmap(struct vobsub_ctx *ctx, unsigned char *buffer, siz
 			buffp += (2 * w);
 			if ((m == 1))
 			{
-				vobsub_get_bits(buffer, &nextbyte, &pos, &m);
+				vobsub_get_bits(buffer, buf_size, &nextbyte, &pos, &m);
 			}
 		}
 	}
