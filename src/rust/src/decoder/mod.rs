@@ -166,6 +166,11 @@ impl<'a> Dtvcc<'a> {
             if service_number == 7 {
                 // There is an extended header
                 // CEA-708-E 6.2.2 Extended Service Block Header
+                if pos + 1 >= len {
+                    debug!(msg_type = DebugMessageFlag::DECODER_708;"dtvcc_process_current_packet: Truncated extended header, stopping.");
+                    pos = len;
+                    break;
+                }
                 pos += 1;
                 service_number = self.packet[pos as usize] & 0x3F; // 6 more significant bits
                 if service_number > 7 {
@@ -200,7 +205,7 @@ impl<'a> Dtvcc<'a> {
 
         self.clear_packet();
 
-        if len < 128 && self.packet[pos as usize] != 0 {
+        if len < 128 && (pos as usize) < self.packet.len() && self.packet[pos as usize] != 0 {
             // Null header is mandatory if there is room
             debug!(msg_type = DebugMessageFlag::DECODER_708;"dtvcc_process_current_packet: Warning: Null header expected but not found.");
         }
@@ -437,6 +442,13 @@ impl DtvccRust {
             if service_number == 7 {
                 // There is an extended header
                 // CEA-708-E 6.2.2 Extended Service Block Header
+                if pos + 1 >= len {
+                    log_debug!(
+                        "dtvcc_process_current_packet: Truncated extended header, stopping."
+                    );
+                    pos = len;
+                    break;
+                }
                 pos += 1;
                 service_number = self.packet[pos as usize] & 0x3F; // 6 more significant bits
                 if service_number > 7 {
@@ -486,7 +498,7 @@ impl DtvccRust {
 
         self.clear_packet();
 
-        if len < 128 && self.packet[pos as usize] != 0 {
+        if len < 128 && (pos as usize) < self.packet.len() && self.packet[pos as usize] != 0 {
             // Null header is mandatory if there is room
             log_debug!(
                 "dtvcc_process_current_packet: Warning: Null header expected but not found."
@@ -719,6 +731,79 @@ pub mod test {
 
         assert_eq!(decoder.report.services[8], 1);
         assert_eq!(decoder.packet_length, 0); // due to `clear_packet()` fn call
+    }
+
+    #[test]
+    fn test_process_current_packet_service_63() {
+        set_logger(CCExtractorLogger::new(
+            OutputTarget::Stdout,
+            DebugMessageMask::new(DebugMessageFlag::VERBOSE, DebugMessageFlag::VERBOSE),
+            false,
+        ))
+        .ok();
+
+        // Extended service header (0xE1: svc=7, block_len=1) followed by extended service 63 (0x3F)
+        // and 1 payload byte (0x00). Must not panic and must record services[63] = 1.
+        let mut dtvcc_ctx = initialize_dtvcc_ctx();
+        let mut decoder = Dtvcc::new(&mut dtvcc_ctx);
+        let mut dtvcc_report = ccx_decoder_dtvcc_report::default();
+        decoder.report = &mut dtvcc_report;
+        decoder.packet = vec![0xC2, 0xE1, 0x3F, 0x00];
+        decoder.packet_length = 4;
+        decoder.last_sequence = 2;
+        decoder.process_current_packet(4);
+
+        assert_eq!(decoder.report.services[63], 1);
+        assert_eq!(decoder.packet_length, 0);
+
+        // Same check for DtvccRust (persistent CEA-708 decoder)
+        let settings = create_test_dtvcc_settings();
+        let mut rust_decoder = DtvccRust::new(&settings);
+        rust_decoder.packet = vec![0xC2, 0xE1, 0x3F, 0x00];
+        rust_decoder.packet_length = 4;
+        rust_decoder.last_sequence = 2;
+        rust_decoder.process_current_packet(4);
+
+        unsafe {
+            assert_eq!((*rust_decoder.report).services[63], 1);
+        }
+        assert_eq!(rust_decoder.packet_length, 0);
+    }
+
+    #[test]
+    fn test_process_current_packet_truncated_extended_header() {
+        set_logger(CCExtractorLogger::new(
+            OutputTarget::Stdout,
+            DebugMessageMask::new(DebugMessageFlag::VERBOSE, DebugMessageFlag::VERBOSE),
+            false,
+        ))
+        .ok();
+
+        // Packet ends right after extended header marker (0xE1) with no service-number byte following.
+        let mut dtvcc_ctx = initialize_dtvcc_ctx();
+        let mut decoder = Dtvcc::new(&mut dtvcc_ctx);
+        let mut dtvcc_report = ccx_decoder_dtvcc_report::default();
+        decoder.report = &mut dtvcc_report;
+        decoder.packet = vec![0xC1, 0xE1];
+        decoder.packet_length = 2;
+        decoder.last_sequence = 2;
+        decoder.process_current_packet(2);
+
+        assert_eq!(decoder.packet_length, 0);
+        assert!(decoder.report.services.iter().all(|&s| s == 0));
+
+        // Same check for DtvccRust
+        let settings = create_test_dtvcc_settings();
+        let mut rust_decoder = DtvccRust::new(&settings);
+        rust_decoder.packet = vec![0xC1, 0xE1];
+        rust_decoder.packet_length = 2;
+        rust_decoder.last_sequence = 2;
+        rust_decoder.process_current_packet(2);
+
+        unsafe {
+            assert!((*rust_decoder.report).services.iter().all(|&s| s == 0));
+        }
+        assert_eq!(rust_decoder.packet_length, 0);
     }
 
     // =========================================================================

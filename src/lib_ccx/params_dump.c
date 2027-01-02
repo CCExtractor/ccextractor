@@ -316,7 +316,7 @@ void print_cc_report(struct lib_ccx_ctx *ctx, struct cap_info *info)
 	if (dec_ctx->cc_stats[2] > 0 || dec_ctx->cc_stats[3] > 0)
 	{
 		printf("Services: ");
-		for (int i = 0; i < CCX_DTVCC_MAX_SERVICES; i++)
+		for (int i = 1; i <= CCX_DTVCC_MAX_SERVICES; i++)
 		{
 			if (ctx->freport.data_from_708->services[i] == 0)
 				continue;
@@ -563,7 +563,7 @@ void print_file_report_json(struct lib_ccx_ctx *ctx)
 		int sf = 1;
 		if (program_ci)
 		{
-			for (int i = 0; i < CCX_DTVCC_MAX_SERVICES; i++)
+			for (int i = 1; i <= CCX_DTVCC_MAX_SERVICES; i++)
 			{
 				if (!ctx->freport.data_from_708->services[i])
 					continue;
