@@ -1094,7 +1094,7 @@ int processmp4(struct lib_ccx_ctx *ctx, struct ccx_s_mp4Cfg *cfg, char *file)
 				if (type != GF_ISOM_MEDIA_CLOSED_CAPTION && type != GF_ISOM_MEDIA_SUBT && type != GF_ISOM_MEDIA_TEXT)
 					break; // ignore non cc track
 
-				if (avc_track_count && cfg->mp4vidtrack)
+				if ((avc_track_count || hevc_track_count) && cfg->mp4vidtrack)
 					continue;
 				// If there are multiple tracks, change fd for different tracks
 				if (cc_track_count > 1)
