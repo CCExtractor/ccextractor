@@ -14,6 +14,7 @@
 
 #include "ccx_common_platform.h"
 #include "ccx_encoders_common.h"
+#include "ccx_encoders_splitbysentence.h"
 #include "lib_ccx.h"
 #include "ocr.h"
 #include "utility.h"
@@ -34,7 +35,7 @@
 // as result SBS loses it internal state...
 
 // #BUG639
-typedef struct
+struct sbs_context
 {
 
 	unsigned char *buffer; /// Storage for sentence-split buffer
@@ -44,8 +45,7 @@ typedef struct
 	LLONG time_from; // Used by the split-by-sentence code to know when the current block starts...
 	LLONG time_trim; // ... and ends
 	size_t capacity;
-
-} sbs_context_t;
+};
 
 // DO NOT USE IT DIRECTLY!
 // The only one exceptions:
@@ -56,7 +56,7 @@ sbs_context_t *____sbs_context = NULL;
  * Initializes SBS settings for encoder context
  */
 
-void sbs_reset_context()
+void sbs_reset_context(void)
 {
 	if (NULL != ____sbs_context)
 	{
@@ -66,7 +66,7 @@ void sbs_reset_context()
 }
 
 // void init_encoder_sbs(struct encoder_ctx * ctx, const int splitbysentence);
-sbs_context_t *sbs_init_context()
+sbs_context_t *sbs_init_context(void)
 {
 
 	LOG_DEBUG("SBS: init_sbs_context\n\

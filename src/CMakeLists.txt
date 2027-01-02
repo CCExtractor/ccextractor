@@ -6,6 +6,7 @@ include (CTest)
 option (WITH_FFMPEG "Build using FFmpeg demuxer and decoder" OFF)
 option (WITH_OCR "Build with OCR (Optical Character Recognition) feature" OFF)
 option (WITH_HARDSUBX "Build with support for burned-in subtitles" OFF)
+option (WITH_SENTENCE_BUFFER_TESTS "Build the Sentence Buffer C tests" OFF)
 option (VBI_DEBUG "Enable VBI decoder debug output" OFF)
 option (NETWORKING_DEBUG "Enable networking debug output" OFF)
 
@@ -14,6 +15,10 @@ if (WITH_HARDSUBX)
   set (WITH_OCR ON CACHE BOOL "OCR required by HARDSUBX" FORCE)
   set (WITH_FFMPEG ON CACHE BOOL "FFmpeg required by HARDSUBX" FORCE)
 endif (WITH_HARDSUBX)
+
+if (BUILD_TESTING AND WITH_SENTENCE_BUFFER_TESTS)
+  set (WITH_OCR ON)
+endif ()
 
 # Version number
 set (CCEXTRACTOR_VERSION_MAJOR 0)
@@ -333,5 +338,26 @@ if (NOT WIN32 AND NOT APPLE)
       -Wl,--undefined=update_encoder_list)
   endif()
 endif()
+
+if (BUILD_TESTING AND WITH_SENTENCE_BUFFER_TESTS)
+  pkg_check_modules (CHECK REQUIRED IMPORTED_TARGET check)
+  add_executable (ccx_sentence_buffer_test
+    ../tests/runtest.c
+    ../tests/ccx_encoders_splitbysentence_suite.c
+    ${FREETYPE_SOURCE}
+    ${UTF8PROC_SOURCE}
+  )
+  target_include_directories (ccx_sentence_buffer_test PRIVATE ${EXTRA_INCLUDES})
+  target_link_libraries (ccx_sentence_buffer_test PRIVATE ${EXTRA_LIBS} PkgConfig::CHECK)
+  target_link_options (ccx_sentence_buffer_test PRIVATE $<TARGET_PROPERTY:ccextractor,LINK_OPTIONS>)
+  if (NOT WIN32 AND NOT APPLE)
+    # Pull in the CLI helpers used by the Rust archive before it is scanned.
+    target_link_options (ccx_sentence_buffer_test PRIVATE
+      -Wl,--undefined=version
+      -Wl,--undefined=set_binary_mode)
+  endif ()
+  add_test (NAME ccx_sentence_buffer COMMAND ccx_sentence_buffer_test
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../tests")
+endif ()
 
 install (TARGETS ccextractor DESTINATION bin)

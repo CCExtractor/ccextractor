@@ -1,82 +1,58 @@
 #include <check.h>
+#include <inttypes.h>
 #include "ccx_encoders_splitbysentence_suite.h"
 
-// -------------------------------------
-// MOCKS
-// -------------------------------------
-typedef int64_t LLONG;
+#include "../src/lib_ccx/ccx_encoders_splitbysentence.h"
 #include "../src/lib_ccx/ccx_encoders_common.h"
-
-//#define ENABLE_OCR
-
-
-// -------------------------------------
-// Private SBS-functions (for testing only)
-// -------------------------------------
-void sbs_reset_context();
-struct cc_subtitle * sbs_append_string(unsigned char * str, LLONG time_from, LLONG time_trim, void * sbs_context);
 
 // -------------------------------------
 // Helpers
 // -------------------------------------
 
 struct cc_subtitle * helper_sbs_append_sub_from_file(FILE * fd, struct encoder_ctx * context) {
-	// TODO : I am not sure about correctness of this line,
-	// but I just want to test the code:
 	char localbuf[2000];
 	char * str;
 	LLONG time_from, time_trim;
+	(void)context;
 
-	if (feof(fd)) {
+	if (fscanf(fd, "%" SCNd64 " %" SCNd64, &time_from, &time_trim) != 2 ||
+	    !fgets(localbuf, sizeof(localbuf), fd)) {
 		return NULL;
 	}
 
-	if ( 0 >= fscanf(fd, "%ld %ld", &time_from, &time_trim)) {
-		return NULL;
-	}
-
-	fgets(localbuf, 2000, fd);
-
-	// skip leading spaces
 	str = localbuf;
-	for (; isspace(*str); str++){
+	while (isspace((unsigned char)*str)) {
+		str++;
 	}
 
-	// replace LITERAL "\n" with a newline char
-	size_t i, j, L;
-	L = strlen(str);
-	for (i=0, j=0; i < L; i++, j++) {
-
-		if (i + 1 < L) {
-			if (str[i] == '\\' && str[i+1] == 'n') {
-				i++;
-				str[i] = '\n';
-			}
+	// Decode the fixture's literal backslash-n sequences in place.
+	size_t read = 0, write = 0;
+	while (str[read]) {
+		if (str[read] == '\\' && str[read + 1] == 'n') {
+			str[write++] = '\n';
+			read += 2;
+		} else {
+			str[write++] = str[read++];
 		}
-		str[j] = str[i];
 	}
-
-	// remove trailing newline:
-	for(; j>0 && str[j] == '\n'; j--) {
-		str[j] = 0;
+	while (write > 0 && str[write - 1] == '\n') {
+		write--;
 	}
-	//str1 = strdup(str);
-	struct cc_subtitle * sub;
-	sub = sbs_append_string(str, time_from, time_trim, sbs_init_context());
-	//free(str1);
-	return sub;
+	str[write] = '\0';
+	return sbs_append_string((unsigned char *)str, time_from, time_trim, sbs_init_context());
 }
 
 struct cc_subtitle * helper_create_sub(char * str, LLONG time_from, LLONG time_trim) {
-	struct cc_bitmap* rect;
-	struct cc_subtitle * sub = (struct cc_subtitle *)malloc(sizeof(struct cc_subtitle));
+	struct cc_subtitle *sub = calloc(1, sizeof(*sub));
+	ck_assert_ptr_nonnull(sub);
 	sub->type = CC_BITMAP;
-	sub->start_time = 1;
-	sub->end_time = 100;
+	sub->start_time = time_from;
+	sub->end_time = time_trim;
 
-	rect = malloc(sizeof(struct cc_bitmap));
-	rect->data[0] = strdup(str);
-	rect->data[1] = NULL;
+	struct cc_bitmap *rect = calloc(1, sizeof(*rect));
+	ck_assert_ptr_nonnull(rect);
+	rect->ocr_text = strdup(str);
+	ck_assert_ptr_nonnull(rect->ocr_text);
 
 	sub->data = rect;
 	sub->nb_data = 1;
@@ -84,32 +60,19 @@ struct cc_subtitle * helper_create_sub(char * str, LLONG time_from, LLONG time_t
 	return sub;
 }
 
-// -------------------------------------
-// MOCKS
-// -------------------------------------
 struct encoder_ctx * context;
-
-unsigned char * paraof_ocrtext(void * sub) {
-	// this is OCR -> text converter.
-	// now, in our test cases, we will pass TEXT instead of OCR.
-	// and will return passed text as result
-	struct cc_bitmap* rect;
-
-	rect = ((struct cc_subtitle *)sub)->data;
-#ifdef ENABLE_OCR
-	return strdup(rect->data[0]);
-#else
-	return NULL;
-#endif
-
-}
 
 // -------------------------------------
 // TEST preparations
 // -------------------------------------
 void setup(void)
 {
-	context = (struct encoder_ctx *)malloc(sizeof(struct encoder_ctx));
+	context = calloc(1, sizeof(*context));
+	ck_assert_ptr_nonnull(context);
+	context->prev_start = -1;
+	context->encoded_crlf[0] = '\r';
+	context->encoded_crlf[1] = '\n';
+	context->encoded_crlf_length = 2;
 	sbs_reset_context();
 }
 
@@ -169,17 +132,17 @@ START_TEST(test_sbs_append_string_two_separate)
 test_sbs_append_string_two_separate\n\
 =====================\n"
 	);
-	unsigned char * test_strings[] = {
+	const char *test_strings[] = {
 		"First string.",
 		"Second string."
 	};
 	struct cc_subtitle * sub;
-	unsigned char * str;
+	char *str;
 
 	// first string
 	str = strdup(test_strings[0]);
 	sub = NULL;
-	sub = sbs_append_string(str, 1, 20, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 1, 20, sbs_init_context());
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, test_strings[0]);
 	ck_assert_int_eq(sub->start_time, 1);
@@ -188,7 +151,7 @@ test_sbs_append_string_two_separate\n\
 	// second string:
 	str = strdup(test_strings[1]);
 	sub = NULL;
-	sub = sbs_append_string(str, 21, 40, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 21, 40, sbs_init_context());
 
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, test_strings[1]);
@@ -208,13 +171,13 @@ START_TEST(test_sbs_append_string_two_with_broken_sentence)
 
 	// first string
 	str = strdup(test_strings[0]);
-	sub = sbs_append_string(str, 1, 3, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 1, 3, sbs_init_context());
 
 	ck_assert_ptr_eq(sub, NULL);
 
 	// second string:
 	str = strdup(test_strings[1]);
-	sub = sbs_append_string(str, 4, 5, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 4, 5, sbs_init_context());
 
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, "First string ends here, deabbea.");
@@ -234,14 +197,14 @@ START_TEST(test_sbs_append_string_two_intersecting)
 
 	// first string
 	str = strdup(test_strings[0]);
-	sub = sbs_append_string(str, 1, 20, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 1, 20, sbs_init_context());
 
 	ck_assert_ptr_eq(sub, NULL);
 	free(sub);
 
 	// second string:
 	str = strdup(test_strings[1]);
-	sub = sbs_append_string(str, 21, 40, sbs_init_context());
+	sub = sbs_append_string((unsigned char *)str, 21, 40, sbs_init_context());
 
 	ck_assert_ptr_ne(sub, NULL);
 	ck_assert_str_eq(sub->data, "First string ends here.");

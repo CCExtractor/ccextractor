@@ -9,6 +9,11 @@
 struct ccx_s_options ccx_options;
 volatile int terminate_asap = 0;
 
+void print_end_msg(void)
+{
+	/* The test runner has no CLI footer. */
+}
+
 int main(void)
 {
 	int number_failed;

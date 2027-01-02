@@ -1,43 +1,27 @@
-# UNIT TESTING
+# Unit tests
 
-This folder contains a archetype and several unit-tests for CCExtractor
+The Sentence Buffer suite uses CCExtractor's CMake build and the caption fixtures in `tests/samples`.
 
-## RUN TESTS
+Install the usual CCExtractor build dependencies, including Rust, CMake 3.24 or later, and GPAC. The suite also needs Tesseract, Leptonica, and [Check](https://libcheck.github.io/check/). `pkg-config` must be able to find these libraries.
 
-```shell
-cd tests
-make
+## Run the suite
+
+Run this command from the repository root.
+
+```sh
+make -C tests
 ```
 
-This will build and run all test-suite.
+The Makefile configures a debug build in `tests/build`. These commands let you use an existing CMake build from the repository root.
 
-If you want MORE output:
-
-```shell
-DEBUG=1 make
+```sh
+cmake -S src -B build -DBUILD_TESTING=ON -DWITH_SENTENCE_BUFFER_TESTS=ON
+cmake --build build --target ccx_sentence_buffer_test
+ctest --test-dir build --output-on-failure -R '^ccx_sentence_buffer$'
 ```
 
-Where `DEBUG` is just an environment variable.
+The test option enables OCR so the suite can exercise the real bitmap-to-text path with the fixture text. For extra output from the tests, add `--verbose` to `ctest`.
 
-## DEBUGGING
+## Debug the suite
 
-If tests fail after your changes, you could try to debug the failed tests.
-
-Run following commands in the `/tests` directory:
-
-```shell
-# build test runner (executable file - runtest)
-make
-# load runtest to the debgger:
-gdb runtest
-
-# start under debugger:
-(gdb) run
-
-# if segfault occurred:
-(gdb) where
-```
-
-## DEPENDENCIES
-
-Tests are built around this library: [**libcheck**](https://github.com/libcheck/check), here is [**documentation**](https://libcheck.github.io/check/)
+After building with `make`, open `build/ccx_sentence_buffer_test` in `gdb` or `lldb` from the `tests` directory so the executable can find its fixtures. Use `run` to start the suite and `bt` to inspect a crash.
