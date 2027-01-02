@@ -333,7 +333,6 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 		set_bytes(file, pos + len);
 		return NULL;
 	}
-	mkv_ctx->block_index = sub_track_index;
 
 	ULLONG timestamp = read_block_timestamp(file, cluster_timecode);
 
@@ -416,6 +415,7 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block(struct mat
 			  (int)(mkv_ctx->current_second / 60),
 			  (int)(mkv_ctx->current_second % 60));
 
+	mkv_ctx->block_index = sub_track_index; // the track has a cue for this group's BlockAdditions
 	return sentence;
 }
 
@@ -427,18 +427,30 @@ struct matroska_sub_sentence *parse_segment_cluster_block_group_block_additions(
 
 	// gets WebVTT track
 	int sub_track_index = mkv_ctx->block_index;
-	if (sub_track_index == 0)
+	if (sub_track_index < 0)
 	{
 		set_bytes(file, pos + len);
 		return NULL;
 	}
 	struct matroska_sub_track *track = mkv_ctx->sub_tracks[sub_track_index];
 
-	for (int i = 0; i < 4; i++) // skip four bytes
-		mkv_read_byte(file);
-
-	ULLONG size = pos + len - get_current_byte(file);
+	// BlockMore holds an optional BlockAddID, then the data in BlockAdditional
+	mkv_read_byte(file);
+	read_vint_length(file);
+	UBYTE id = mkv_read_byte(file);
+	if (id == MATROSKA_SEGMENT_CLUSTER_BLOCK_GROUP_BLOCK_ADD_ID)
+	{
+		read_vint_block_skip(file);
+		id = mkv_read_byte(file);
+	}
+	ULLONG size = read_vint_length(file);
+	if (id != MATROSKA_SEGMENT_CLUSTER_BLOCK_GROUP_BLOCK_ADDITIONAL || get_current_byte(file) + size > pos + len)
+	{
+		set_bytes(file, pos + len);
+		return NULL;
+	}
 	char *message = read_bytes_signed(file, size);
+	set_bytes(file, pos + len);
 
 	// parses message into block addition
 	struct block_addition *newBA = calloc(1, sizeof(struct block_addition));
@@ -498,6 +510,7 @@ void parse_segment_cluster_block_group(struct matroska_ctx *mkv_ctx, ULLONG clus
 	struct matroska_sub_sentence *new_sentence;
 	struct matroska_sub_sentence **sentence_list = NULL;
 	int sentence_count = 0;
+	mkv_ctx->block_index = -1; // no subtitle block in this group yet
 
 	uint32_t code = 0;
 	int code_len = 0;
