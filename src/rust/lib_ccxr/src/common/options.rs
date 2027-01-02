@@ -77,7 +77,7 @@ impl Default for DecoderDtvccReport {
     fn default() -> Self {
         Self {
             reset_count: 0,
-            services: [0; DTVCC_MAX_SERVICES],
+            services: [0; DTVCC_MAX_SERVICES + 1],
         }
     }
 }
@@ -86,7 +86,8 @@ impl Default for DecoderDtvccReport {
 
 pub struct DecoderDtvccReport {
     pub reset_count: i32,
-    pub services: [u32; DTVCC_MAX_SERVICES],
+    // 1-indexed by CEA-708 service number (1..=DTVCC_MAX_SERVICES)
+    pub services: [u32; DTVCC_MAX_SERVICES + 1],
 }
 
 impl Default for DecoderDtvccSettings {

@@ -320,7 +320,8 @@ typedef struct dtvcc_tv_screen
 typedef struct ccx_decoder_dtvcc_report
 {
 	int reset_count;
-	unsigned services[CCX_DTVCC_MAX_SERVICES];
+	// 1-indexed by CEA-708 service number (1..=CCX_DTVCC_MAX_SERVICES)
+	unsigned services[CCX_DTVCC_MAX_SERVICES + 1];
 } ccx_decoder_dtvcc_report;
 
 typedef struct dtvcc_service_decoder
