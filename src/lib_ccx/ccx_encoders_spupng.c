@@ -185,6 +185,30 @@ void write_spumux_footer(struct ccx_s_write *out)
 	}
 }
 
+// 1 if no subpicture was written to the spumux file yet
+int spumux_is_empty(struct ccx_s_write *out)
+{
+	struct spupng_t *sp = (struct spupng_t *)out->spupng_data;
+	return sp == NULL || sp->fileIndex == -1;
+}
+
+// Like write_spumux_footer(), but without writing the footer. For an unused file:
+// also removes its image directory, which rmdir() only does when it is empty.
+void close_spumux_without_footer(struct ccx_s_write *out)
+{
+	if (0 != out->spupng_data)
+	{
+		struct spupng_t *sp = (struct spupng_t *)out->spupng_data;
+
+		fclose(sp->fpxml);
+		rmdir(sp->dirname);
+		spunpg_free(sp);
+
+		out->spupng_data = 0;
+		out->fh = -1;
+	}
+}
+
 void write_sputag_open(struct spupng_t *sp, LLONG ms_start, LLONG ms_end)
 {
 	fprintf(sp->fpxml, "<spu start=\"%.3f\"", ((double)ms_start) / 1000);
